@@ -71,6 +71,11 @@ patches:
         value:
           name: CAPTCHA_ENABLED
           value: "false"
+      # Changing this value rolls the pods, which then pull main-full again
+      # (the tag does not move, so nothing else restarts them).
+      - op: add
+        path: /spec/template/metadata/annotations
+        value: {openms.de/build: "72597a7"}
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: Always
@@ -96,6 +101,9 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: Always
+      - op: add
+        path: /spec/template/metadata/annotations
+        value: {openms.de/build: "72597a7"}
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
