@@ -64,6 +64,7 @@ def test_captcha_setting_and_environment():
     )
 
 
+@needs_example("content/topp_workflow_parameter.py")
 def test_workflow_page_without_captcha(monkeypatch, tmp_path):
     monkeypatch.setenv("CAPTCHA_ENABLED", "false")
     app = _online("content/topp_workflow_parameter.py", monkeypatch, tmp_path)
