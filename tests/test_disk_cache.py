@@ -91,3 +91,22 @@ def test_a_copied_run_with_new_file_times_reads_the_cache(tmp_path):
         os.utime(file, (later, later))
     assert length(copy / "results" / "a.txt") == 3
     assert len(calls) == 1
+
+
+def test_a_linked_viewer_cache_is_owned_before_a_write(tmp_path):
+    """A demo's viewer-cache linked whole stays as it is when the workspace writes."""
+    demo = tmp_path / "demo" / "viewer-cache"
+    demo.mkdir(parents=True)
+    (demo / "old-0.pkl").write_bytes(b"demo")
+    run = tmp_path / "ws" / "wf" / "runs" / "r1"
+    run.mkdir(parents=True)
+    (run / "run.json").write_text("{}")
+    (run / disk_cache.FOLDER).symlink_to(demo, target_is_directory=True)
+
+    assert disk_cache.remember(run, "value", "k", lambda: 42) == 42
+
+    cache = run / disk_cache.FOLDER
+    assert not cache.is_symlink() and cache.is_dir()
+    assert (cache / "old-0.pkl").read_bytes() == b"demo"
+    assert sorted(p.name for p in demo.iterdir()) == ["old-0.pkl"]
+    assert disk_cache.remember(run, "value", "k", lambda: 0) == 42

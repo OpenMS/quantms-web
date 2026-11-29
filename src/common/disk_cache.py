@@ -20,6 +20,8 @@ import pickle
 from pathlib import Path
 from typing import Any, Callable
 
+from src.workflow.linked_folders import own_folder
+
 FOLDER = "viewer-cache"
 
 # Bytes read from the start, middle and end of a file for its fingerprint
@@ -78,7 +80,9 @@ def remember(root: Path, name: str, key: Any, compute: Callable[[], Any]) -> Any
     """``compute()``, kept as ``<root>/viewer-cache/<name>-<key>.pkl``.
 
     A file that cannot be read is computed again; one that cannot be written
-    (a read-only folder) is not kept.
+    (a read-only folder) is not kept. A ``viewer-cache/`` linked whole from a
+    demo workspace (``demo_workspaces.link_folders``) is made the workspace's
+    own before a file is written into it, so the demo stays as it is.
     """
     target = Path(root) / FOLDER / f"{name}-{_key(key)}.pkl"
     if target.is_file():
@@ -89,12 +93,13 @@ def remember(root: Path, name: str, key: Any, compute: Callable[[], Any]) -> Any
             pass
     value = compute()
     try:
+        own_folder(target.parent, Path(root))
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_suffix(f".{os.getpid()}.part")
         with open(partial, "wb") as handle:
             pickle.dump(value, handle, protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(partial, target)
-    except OSError:
+    except (OSError, ValueError):
         pass
     return value
 

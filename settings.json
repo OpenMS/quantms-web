@@ -59,7 +59,8 @@
         "source_dirs": [
             "example-data/workspaces"
         ],
-        "new_workspace": "default"
+        "new_workspace": "default",
+        "link_folders": ["topp-workflow/runs/*/viewer-cache"]
     },
     "pride_import": {
         "max_download_gb_online": 50
