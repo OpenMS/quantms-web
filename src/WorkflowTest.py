@@ -222,6 +222,10 @@ def search_batches(n_files: int, max_threads: int) -> list[list[int]]:
     return batches
 
 
+#: The final identifications of every file of a run in one idXML (an export)
+MERGED_IDS = "identifications/all-files.idXML"
+
+
 class WorkflowTest(WorkflowManager):
     # Every run is kept as its own result set (runs/<id>/); the results pages
     # show the run picked under "Showing run".
@@ -1348,6 +1352,30 @@ class WorkflowTest(WorkflowManager):
             shutil.rmtree(Path(self.results_dir, SPECTRA_DIR), ignore_errors=True)
             self.logger.log(f"⚠️ Could not keep the identified spectra with the run: {error}")
 
+    def merge_identifications(self, idxml_files: list) -> Path | None:
+        """Write the final PSMs of every file as one idXML (``results/identifications``).
+
+        One file to hand on for the whole study, each identification naming
+        the file it comes from (IDMerger). It is an export: with one input
+        there is nothing to merge, and a failure is logged and the run goes on.
+        """
+        files = [str(f) for f in idxml_files if Path(f).is_file()]
+        if len(files) < 2:
+            return None
+        out = Path(self.results_dir, MERGED_IDS)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        self.logger.log(f"🧩 Writing the identifications of all {len(files)} files as one idXML...")
+        try:
+            if self.executor.run_topp("IDMerger", {"in": [files], "out": [str(out)]}) and out.is_file():
+                self.logger.log(f"✅ All identifications in {MERGED_IDS}")
+                return out
+        except Exception as error:  # noqa: BLE001 - the results are complete without it
+            self.logger.log(f"⚠️ Could not merge the identifications: {error}")
+            return None
+        out.unlink(missing_ok=True)
+        self.logger.log("⚠️ Could not merge the identifications into one idXML; the per-file ones are complete")
+        return None
+
     def prepare_search_database(self, fasta_path: Path):
         """Build the database to search: the FASTA, the cRAP contaminants and decoys.
 
@@ -1788,6 +1816,7 @@ class WorkflowTest(WorkflowManager):
             self.write_qpx()
             self.prepare_go_terms(quant_dir)
             self.write_identified_spectra(in_mzML, filter_results)
+            self.merge_identifications(filter_results)
             self.prepare_viewer()
 
             # ================================
@@ -2057,6 +2086,7 @@ class WorkflowTest(WorkflowManager):
             self.write_qpx()
             self.prepare_go_terms(quant_dir)
             self.write_identified_spectra(in_mzML, psm_filtered)
+            self.merge_identifications(psm_filtered)
             self.prepare_viewer()
 
             self.logger.log("🎉 WORKFLOW FINISHED")
