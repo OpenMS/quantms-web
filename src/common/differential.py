@@ -38,14 +38,69 @@ SETTING_KEYS = [
     "postproc-scaling",
     "postproc-stat-test",
     "postproc-fdr",
+    "postproc-compare-groups",
 ]
+
+# postproc-compare-groups: "" compares the first and the last group (sorted by
+# name), "reference|compared" two chosen groups, ALL_GROUPS one test over every
+# group (an F-test, which says that a protein differs, not between which groups).
+ALL_GROUPS = "all"
+PAIR_SEPARATOR = "|"
 
 
 def default_settings(path: str = "default-parameters.json") -> dict:
     """The shipped downstream-analysis defaults."""
     with open(path, "r", encoding="utf-8") as f:
         defaults = json.load(f)
-    return {k: defaults[k] for k in SETTING_KEYS}
+    return {k: defaults.get(k, "") for k in SETTING_KEYS}
+
+
+def pair_choice(reference: str, compared: str) -> str:
+    """The stored value of postproc-compare-groups for two groups."""
+    return f"{reference}{PAIR_SEPARATOR}{compared}"
+
+
+def tested_groups(groups, choice: str | None) -> tuple[str, str] | None:
+    """(reference, compared) groups of the test, or None for one test over all groups.
+
+    ``groups`` are the groups that have samples. With two groups they are
+    always the pair (sorted by name unless the choice names them the other way
+    round). With more, ``choice`` picks two of them; an empty or stale choice
+    falls back to the first and the last group by name.
+    """
+    groups = sorted({str(g) for g in groups})
+    if len(groups) < 2:
+        return None
+    choice = choice or ""
+    if choice == ALL_GROUPS and len(groups) > 2:
+        return None
+    if PAIR_SEPARATOR in choice:
+        reference, compared = choice.split(PAIR_SEPARATOR, 1)
+        if reference in groups and compared in groups and reference != compared:
+            return reference, compared
+    return groups[0], groups[-1]
+
+
+def pair_metadata(metadata: pl.DataFrame, pair: tuple[str, str] | None) -> pl.DataFrame:
+    """The samples of the two tested groups (all samples for a test over all groups)."""
+    if pair is None:
+        return metadata
+    return metadata.filter(pl.col("group").is_in(list(pair)))
+
+
+def orient(statistics: pd.DataFrame, pair: tuple[str, str] | None) -> pd.DataFrame:
+    """Make a positive log2FC mean higher in the compared group.
+
+    openms_insight subtracts the mean of the group that sorts first from the
+    one that sorts last; when the chosen reference sorts last, flip the sign.
+    """
+    if pair is None or sorted(pair)[0] == pair[0]:
+        return statistics
+    statistics = statistics.copy()
+    for col in ("log2FC", "stat"):
+        if col in statistics.columns:
+            statistics[col] = -statistics[col]
+    return statistics
 
 
 def resolve_settings(params: dict, defaults: dict | None = None) -> dict:
@@ -64,7 +119,7 @@ def valid_test(test: str, n_groups: int) -> str:
     return test if test in allowed else "limma_like"
 
 
-def describe_settings(settings: dict) -> list[str]:
+def describe_settings(settings: dict, pair: tuple[str, str] | None = None, all_groups: bool = False) -> list[str]:
     """One plain-language line per step, for showing what was run."""
     method = settings["postproc-filter-method"]
     if method == "Low Repeatability":
@@ -88,6 +143,10 @@ def describe_settings(settings: dict) -> list[str]:
     if settings["postproc-scaling"] != "None":
         norm += f", {settings['postproc-scaling']} scaling"
     stat = f"{settings['postproc-stat-test']} test, {settings['postproc-fdr']} correction for multiple testing"
+    if pair:
+        stat = f"{pair[1]} compared with {pair[0]}: " + stat
+    elif all_groups:
+        stat = "all groups at once (does a protein differ anywhere): " + stat
     return [f"**Filtering:** {filt}", f"**Missing values:** {imp}", f"**Normalization:** {norm}", f"**Statistics:** {stat}"]
 
 
@@ -178,14 +237,16 @@ def run_differential(
         out["normalized_df"] = strip_stat_columns(data.collect().to_pandas())
         out["normalized_transform"] = settings["postproc-transform"]
 
-    out["stat_test"] = valid_test(settings["postproc-stat-test"], len(groups))
+    pair = tested_groups(groups, settings.get("postproc-compare-groups"))
+    out["tested_groups"] = pair
+    out["stat_test"] = valid_test(settings["postproc-stat-test"], 2 if pair else len(groups))
     if "statistics_df" not in out:
         data = calculate_statistical_tests(
             quantification_data=pl.from_pandas(out["normalized_df"]).lazy(),
-            metadata=metadata, method=out["stat_test"],
+            metadata=pair_metadata(metadata, pair), method=out["stat_test"],
         )
         data = adjust_fdr_lazy(quantification_data=data, strategy=settings["postproc-fdr"])
-        out["statistics_df"] = data.collect().to_pandas()
+        out["statistics_df"] = orient(data.collect().to_pandas(), pair)
     return out
 
 
@@ -248,17 +309,15 @@ def count_significant(statistics_df: pd.DataFrame, fc: float = 1.0, padj: float 
     return int((sig & (df["log2FC"] >= fc)).sum()), int((sig & (df["log2FC"] <= -fc)).sum())
 
 
-def comparison_groups(sample_group_map: dict, sample_cols: list) -> tuple[str, str] | None:
+def comparison_groups(sample_group_map: dict, sample_cols: list, choice: str | None = None) -> tuple[str, str] | None:
     """(reference, compared) groups behind the sign of log2FC.
 
-    openms_insight subtracts the alphabetically first group's mean from the
-    last one's, so a positive log2FC means higher in the last group. Samples
-    without a group are not part of the comparison.
+    A positive log2FC means higher in the compared group. ``choice`` is the
+    stored postproc-compare-groups; None when the groups are tested all at once
+    (or there are fewer than two). Samples without a group are not compared.
     """
-    groups = sorted({
+    groups = {
         sample_group_map[s] for s in sample_cols
         if sample_group_map.get(s, "Unassigned") != "Unassigned"
-    })
-    if len(groups) < 2:
-        return None
-    return groups[0], groups[-1]
+    }
+    return tested_groups(groups, choice)
