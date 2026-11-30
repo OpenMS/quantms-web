@@ -75,7 +75,7 @@ patches:
       # (the tag does not move, so nothing else restarts them).
       - op: add
         path: /spec/template/metadata/annotations
-        value: {openms.de/build: "be33a69"}
+        value: {openms.de/build: "fd981df"}
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: Always
@@ -103,7 +103,7 @@ patches:
         value: Always
       - op: add
         path: /spec/template/metadata/annotations
-        value: {openms.de/build: "be33a69"}
+        value: {openms.de/build: "fd981df"}
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
