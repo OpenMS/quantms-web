@@ -24,7 +24,7 @@ def render(ctx) -> None:
     statistics_df = ensure_group_comparison(params)
     if statistics_df is None:
         return
-    direction = comparison_groups(sample_group_map, sample_cols)
+    direction = comparison_groups(sample_group_map, sample_cols, params.get("postproc-compare-groups"))
     fc, padj = change_cutoffs(params)
     reference, compared = direction or (None, None)
     table = statistics_df[[id_col, "log2FC", "p-adj", "p-value"]].copy()

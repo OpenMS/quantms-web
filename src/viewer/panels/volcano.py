@@ -25,7 +25,9 @@ def render(ctx) -> None:
     pivot_df, _, group_map = result
     id_col = get_id_column(ctx.workspace, pivot_df)
     sample_group_map = get_sample_group_map(ctx.workspace, pivot_df, group_map)
-    direction = comparison_groups(sample_group_map, [c for c in pivot_df.columns if c in sample_group_map])
+    direction = comparison_groups(
+        sample_group_map, [c for c in pivot_df.columns if c in sample_group_map], ctx.params.get("postproc-compare-groups")
+    )
     fc, padj = change_cutoffs(ctx.params)
     volcano_df = statistics_df.dropna(subset=["log2FC", "p-value", "p-adj"]).copy()
     # Short labels: "sp|P05161|ISG15_HUMAN" -> "ISG15_HUMAN", so neighbouring labels overlap less

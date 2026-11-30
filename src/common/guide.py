@@ -98,7 +98,10 @@ def ensure_group_comparison(params: dict, show_errors: bool = True):
         return None
     for key in [*STEPS, "normalized_transform"]:
         st.session_state[key] = out[key]
-    st.session_state["comparison_settings"] = describe_settings({**settings, "postproc-stat-test": out["stat_test"]})
+    st.session_state["comparison_settings"] = describe_settings(
+        {**settings, "postproc-stat-test": out["stat_test"]},
+        pair=out.get("tested_groups"), all_groups=out.get("tested_groups") is None,
+    )
     return out["statistics_df"]
 
 
