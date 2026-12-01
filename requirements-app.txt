@@ -27,7 +27,7 @@ transformers<5
 numba
 tqdm
 lxml
-pyteomics<5
+pyteomics<6
 alphabase>=1.5.0
 alpharaw>=0.2.0
 pywin32; sys_platform == "win32"
