@@ -4,7 +4,7 @@ from src.viewer.scope import needs_results
 
 
 def render(ctx) -> None:
-    data = protein_data.load(ctx)
-    if data is None:
+    src = protein_data.sources(ctx)
+    if src is None:
         return needs_results()
-    protein_data.psm_spectrum(data)
+    protein_data.psm_spectrum(src)

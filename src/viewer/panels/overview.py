@@ -3,15 +3,15 @@
 from pathlib import Path
 import streamlit as st
 from src.common.empty_result import fdr_summary
-from src.common.overview import run_overview
-from src.common.results_helpers import get_run_dir, get_run_params, search_tolerances
+from src.common.overview import run_overview, spectra_file
+from src.common.results_helpers import get_run_dir, get_run_params, get_workflow_dir, search_tolerances
 from src.viewer.scope import needs_results
 
 
 @st.cache_data(show_spinner="Summarizing the run...")
-def _overview(workflow_dir: str, files: tuple, precursor_ppm, mtimes: tuple):
+def _overview(workflow_dir: str, files: tuple, precursor_ppm, mtimes: tuple, converted_dir: str | None = None):
     """run_overview, cached on the inputs' and results' modification times."""
-    return run_overview(workflow_dir, list(files), precursor_ppm=precursor_ppm)
+    return run_overview(workflow_dir, list(files), precursor_ppm=precursor_ppm, converted_dir=converted_dir)
 
 
 def load_overview(ctx):
@@ -30,8 +30,11 @@ def load_overview(ctx):
     sources = sorted(filter_dir.glob("*.idXML")) + [run_dir / "logs" / "commands-and-run-times.log"]
     tolerances = search_tolerances(workflow_params)
     precursor_ppm = tolerances["precursor"] if tolerances["precursor_unit"] == "ppm" else None
-    mtimes = tuple(Path(p).stat().st_mtime if Path(p).exists() else 0.0 for p in mzml_files + sources)
-    per_file, figures = _overview(str(run_dir), tuple(mzml_files), precursor_ppm, mtimes)
+    # Thermo .raw and Bruker .d inputs are counted from their converted mzML
+    converted_dir = get_workflow_dir(ctx.workspace) / "converted-mzML"
+    spectra = [spectra_file(f, converted_dir) for f in mzml_files]
+    mtimes = tuple(Path(p).stat().st_mtime if Path(p).exists() else 0.0 for p in spectra + sources)
+    per_file, figures = _overview(str(run_dir), tuple(mzml_files), precursor_ppm, mtimes, str(converted_dir))
     return per_file, figures, workflow_params, run_dir / "results" / "insight_cache", sources
 
 
@@ -43,8 +46,8 @@ def dda_tiles(ctx) -> None:
     if loaded is None:
         return needs_results()
     _, figures, workflow_params, _, _ = loaded
-    data = protein_data.load(ctx)
-    proteins = protein_data.protein_count(data) if data is not None else None
+    src = protein_data.sources(ctx)
+    proteins = protein_data.protein_count(protein_data.summary(src)) if src is not None else None
     fdr = float(workflow_params.get("psm-fdr-percent", 1.0))
     tiles = [
         ("Files", _show(figures["Files"]), f"Filters of this run: {fdr_summary(workflow_params)}."),

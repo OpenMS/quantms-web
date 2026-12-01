@@ -18,8 +18,10 @@ SHIFT_COLUMNS = {
 }
 
 
-
-@st.cache_data(show_spinner="Computing mass shifts...")
+# cache_resource, not cache_data: a hit hands back the cached tables without
+# unpickling a copy, which for millions of PSMs took seconds on every rerun.
+# Callers only read them (they make new frames with assign/filter).
+@st.cache_resource(show_spinner="Computing mass shifts...", max_entries=2)
 def summary(paths: tuple, names: tuple, mtimes: tuple):
     """mass_shift_summary of the filtered PSMs, kept with the run (the workflow computes it at its end)."""
     from src.common.disk_cache import cache_root, file_id, remember
@@ -29,6 +31,44 @@ def summary(paths: tuple, names: tuple, mtimes: tuple):
         root, "mass_shifts", ("mass_shifts", 2, tuple(file_id(p, root) for p in paths), names),
         lambda: mass_shift_summary(psm_mass_shifts(list(paths), list(names))),
     )
+
+def build_caches(cache_dir: Path, idxmls: list, mtimes: tuple, shifts, histogram, psms) -> dict:
+    """The caches of the histogram, the shift table and the PSM table; their ids by name.
+
+    Built once per result, keyed on the idXMLs, their modification times and
+    the detected shifts (so a change in how shifts are found rebuilds them).
+    The workflow calls it at the end of a run (``src/viewer/precompute.py``),
+    so the Viewer opens on them.
+    """
+    key = hashlib.sha1(("v2|" + "|".join(f"{p}:{m}" for p, m in zip(idxmls, mtimes)) + shifts.to_csv()).encode()).hexdigest()[
+        :10
+    ]
+    ids = {name: f"mass_shift_{name}_{key}" for name in ("histogram", "shifts", "psms")}
+    if not all((cache_dir / cache_id).is_dir() for cache_id in ids.values()):
+        for stale in cache_dir.glob("mass_shift_*"):
+            shutil.rmtree(stale, ignore_errors=True)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        LinePlot(
+            cache_id=ids["histogram"],
+            data=pl.from_pandas(histogram).lazy(),
+            cache_path=str(cache_dir),
+            **mass_shift_histogram.settings(count=("psms", "PSMs"), title="Precursor mass shifts"),
+        )
+        Table(
+            cache_id=ids["shifts"],
+            data=pl.from_pandas(shifts.rename(columns=SHIFT_COLUMNS)).lazy(),
+            cache_path=str(cache_dir),
+            **mass_shift_table.settings(MATCH_TOLERANCE, count=("psms", "PSMs"), entries=None, title="Shifts"),
+        )
+        psm_data = pl.from_pandas(psms.reset_index(drop=True)).with_row_index("match_id")
+        Table(
+            cache_id=ids["psms"],
+            data=psm_data.lazy(),
+            cache_path=str(cache_dir),
+            **mass_shift_matches.settings(noun="PSMs"),
+        )
+    return ids
+
 
 def render(ctx) -> None:
     run_dir = get_run_dir(ctx.workspace)
@@ -57,35 +97,7 @@ def render(ctx) -> None:
     modified = shifts[
         ~shifts["Interpretation"].isin(["Unmodified"]) & ~shifts["Interpretation"].str.contains("isotope")
     ]
-    # One set of caches per result: keyed on the idXMLs, their modification times
-    # and the detected shifts (so a change in how shifts are found rebuilds them)
-    key = hashlib.sha1(("v2|" + "|".join(f"{p}:{m}" for p, m in zip(idxmls, mtimes)) + shifts.to_csv()).encode()).hexdigest()[
-        :10
-    ]
-    ids = {name: f"mass_shift_{name}_{key}" for name in ("histogram", "shifts", "psms")}
-    if not all((cache_dir / cache_id).is_dir() for cache_id in ids.values()):
-        for stale in cache_dir.glob("mass_shift_*"):
-            shutil.rmtree(stale, ignore_errors=True)
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        LinePlot(
-            cache_id=ids["histogram"],
-            data=pl.from_pandas(histogram).lazy(),
-            cache_path=str(cache_dir),
-            **mass_shift_histogram.settings(count=("psms", "PSMs"), title="Precursor mass shifts"),
-        )
-        Table(
-            cache_id=ids["shifts"],
-            data=pl.from_pandas(shifts.rename(columns=SHIFT_COLUMNS)).lazy(),
-            cache_path=str(cache_dir),
-            **mass_shift_table.settings(MATCH_TOLERANCE, count=("psms", "PSMs"), entries=None, title="Shifts"),
-        )
-        psm_data = pl.from_pandas(psms.reset_index(drop=True)).with_row_index("match_id")
-        Table(
-            cache_id=ids["psms"],
-            data=psm_data.lazy(),
-            cache_path=str(cache_dir),
-            **mass_shift_matches.settings(noun="PSMs"),
-        )
+    ids = build_caches(cache_dir, idxmls, mtimes, shifts, histogram, psms)
     state_manager = shared_state()
     head = heading("Precursor mass shifts", note=search_note)
     retitle(LinePlot(cache_id=ids["histogram"], cache_path=str(cache_dir), **zoom(LinePlot, "mass_shifts")), head.get("title"))(

@@ -15,7 +15,10 @@ from src.common.results_helpers import get_run_dir, get_run_params, search_resul
 from src.viewer.scope import heading, needs_results, scoped, shared_state, zoom
 
 
-@st.cache_data(show_spinner="Reading identifications...")
+# cache_resource, not cache_data: a hit hands back the cached tables without
+# unpickling a copy, which for millions of PSMs took seconds on every rerun.
+# Callers only read them (they make new frames with assign/filter).
+@st.cache_resource(show_spinner="Reading identifications...", max_entries=4)
 def _load_qc_table(paths: tuple[str, ...], mtimes: tuple[float, ...], mzml_names: tuple[str, ...]) -> pd.DataFrame:
     # mtimes only key the cache, so a re-run of the workflow invalidates it
     return pd.concat([psm_qc_table(Path(p), list(mzml_names)) for p in paths], ignore_index=True)
