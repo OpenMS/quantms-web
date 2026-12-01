@@ -152,14 +152,29 @@ def _share(mask: pd.Series) -> float | None:
     return round(100 * float(mask.astype(bool).mean()), 1) if len(mask) else None
 
 
-def run_overview(workflow_dir, mzml_files, precursor_ppm: float | None = None) -> tuple[pd.DataFrame, dict]:
+def spectra_file(path, converted_dir=None) -> str:
+    """The mzML a run read for an input: a vendor file's converted copy, if there is one."""
+    from src.workflow.vendor_files import vendor_format
+
+    if converted_dir is not None and vendor_format(path):
+        converted = Path(converted_dir, Path(path).stem + ".mzML")
+        if converted.is_file():
+            return str(converted)
+    return str(path)
+
+
+def run_overview(
+    workflow_dir, mzml_files, precursor_ppm: float | None = None, converted_dir=None
+) -> tuple[pd.DataFrame, dict]:
     """Per-file table and run-wide key figures of a finished run.
 
     The table has PER_FILE_COLUMNS, then DIAGNOSIS_COLUMNS. PSM counts are at
     the PSM FDR set for the run (the IDFilter output). Files the run did not
     reach show empty cells. ``precursor_ppm`` is the searched precursor
     tolerance in ppm (the wider side), for the share of PSMs at its edge;
-    without it (a tolerance in Da) that column stays empty.
+    without it (a tolerance in Da) that column stays empty. ``converted_dir``
+    holds the mzML of Thermo .raw and Bruker .d inputs (``converted-mzML``),
+    from which their MS2 spectra are counted.
     """
     workflow_dir = Path(workflow_dir)
     results = workflow_dir / "results"
@@ -172,7 +187,7 @@ def run_overview(workflow_dir, mzml_files, precursor_ppm: float | None = None) -
     all_psms = []
     for mzml in mzml_files:
         name = Path(mzml).name
-        ms2, profile = ms2_summary(mzml)
+        ms2, profile = ms2_summary(spectra_file(mzml, converted_dir))
         psms = read_psms(filtered[name]) if name in filtered else None
         # astype(bool): an empty file gives an object column, and indexing with an
         # empty object Series selects columns instead of rows
