@@ -32,35 +32,14 @@ def summary(paths: tuple, names: tuple, mtimes: tuple):
         lambda: mass_shift_summary(psm_mass_shifts(list(paths), list(names))),
     )
 
-def render(ctx) -> None:
-    run_dir = get_run_dir(ctx.workspace)
-    filter_dir = run_dir / "results" / "psm_filter"
-    cache_dir = run_dir / "results" / "insight_cache"
-    workflow_params = get_run_params(ctx.workspace)
-    idxmls = sorted(filter_dir.glob("*.idXML")) if filter_dir.is_dir() else []
-    if not idxmls:
-        return needs_results()
-    mzml_names = [Path(f).name for f in workflow_params.get("mzML-files", [])]
-    mtimes = tuple(p.stat().st_mtime for p in idxmls)
+def build_caches(cache_dir: Path, idxmls: list, mtimes: tuple, shifts, histogram, psms) -> dict:
+    """The caches of the histogram, the shift table and the PSM table; their ids by name.
 
-    shifts, histogram, psms = summary(tuple(str(p) for p in idxmls), tuple(mzml_names), mtimes)
-    tolerances = search_tolerances(workflow_params)
-    tolerance, units = tolerances["precursor"], tolerances["precursor_unit"]
-    if units == "Da" and tolerance and float(tolerance) >= 100:
-        search_note = f"Open search: precursor tolerance ±{float(tolerance):g} Da."
-    else:
-        search_note = (
-            "Closed search: only shifts within the precursor tolerance. "
-            "A wider precursor tolerance in Configure finds modifications outside it."
-        )
-    if psms.empty:
-        st.info("No target PSMs in the filtered results.")
-        return
-    modified = shifts[
-        ~shifts["Interpretation"].isin(["Unmodified"]) & ~shifts["Interpretation"].str.contains("isotope")
-    ]
-    # One set of caches per result: keyed on the idXMLs, their modification times
-    # and the detected shifts (so a change in how shifts are found rebuilds them)
+    Built once per result, keyed on the idXMLs, their modification times and
+    the detected shifts (so a change in how shifts are found rebuilds them).
+    The workflow calls it at the end of a run (``src/viewer/precompute.py``),
+    so the Viewer opens on them.
+    """
     key = hashlib.sha1(("v2|" + "|".join(f"{p}:{m}" for p, m in zip(idxmls, mtimes)) + shifts.to_csv()).encode()).hexdigest()[
         :10
     ]
@@ -88,6 +67,37 @@ def render(ctx) -> None:
             cache_path=str(cache_dir),
             **mass_shift_matches.settings(noun="PSMs"),
         )
+    return ids
+
+
+def render(ctx) -> None:
+    run_dir = get_run_dir(ctx.workspace)
+    filter_dir = run_dir / "results" / "psm_filter"
+    cache_dir = run_dir / "results" / "insight_cache"
+    workflow_params = get_run_params(ctx.workspace)
+    idxmls = sorted(filter_dir.glob("*.idXML")) if filter_dir.is_dir() else []
+    if not idxmls:
+        return needs_results()
+    mzml_names = [Path(f).name for f in workflow_params.get("mzML-files", [])]
+    mtimes = tuple(p.stat().st_mtime for p in idxmls)
+
+    shifts, histogram, psms = summary(tuple(str(p) for p in idxmls), tuple(mzml_names), mtimes)
+    tolerances = search_tolerances(workflow_params)
+    tolerance, units = tolerances["precursor"], tolerances["precursor_unit"]
+    if units == "Da" and tolerance and float(tolerance) >= 100:
+        search_note = f"Open search: precursor tolerance ±{float(tolerance):g} Da."
+    else:
+        search_note = (
+            "Closed search: only shifts within the precursor tolerance. "
+            "A wider precursor tolerance in Configure finds modifications outside it."
+        )
+    if psms.empty:
+        st.info("No target PSMs in the filtered results.")
+        return
+    modified = shifts[
+        ~shifts["Interpretation"].isin(["Unmodified"]) & ~shifts["Interpretation"].str.contains("isotope")
+    ]
+    ids = build_caches(cache_dir, idxmls, mtimes, shifts, histogram, psms)
     state_manager = shared_state()
     head = heading("Precursor mass shifts", note=search_note)
     retitle(LinePlot(cache_id=ids["histogram"], cache_path=str(cache_dir), **zoom(LinePlot, "mass_shifts")), head.get("title"))(

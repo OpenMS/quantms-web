@@ -5,7 +5,8 @@ Streamlit server; Streamlit's session state and caches work there in memory).
 It fills the run's ``viewer-cache/`` (``src/common/disk_cache.py``) through the
 same functions the Viewer calls, so the Viewer opens on finished results:
 the per-file overview and QC tables, the per-sample counts, the protein,
-peptide and PSM tables, the mass shifts, the abundance table and the group
+peptide and PSM tables and their Insight caches, the mass shifts and their
+caches, the abundance table and the group
 comparison with the recommended settings.
 
 Nothing here may stop a run: a failure is logged and the Viewer computes what
@@ -84,13 +85,19 @@ def run(workspace: Path, run_id: str, log=print) -> None:
         src = protein_data.sources(SimpleNamespace(workspace=workspace))
         if src is not None:
             protein_data.summary(src)
+            # The Insight tables too: building them writes every row, which
+            # took minutes on first open for millions of PSMs
+            protein_data.build_table_caches(src)
 
     def mass_shifts():
         from src.viewer.panels import mass_shifts as panel
 
         idxmls = _idxmls(results / "psm_filter")
         if idxmls:
-            panel.summary(tuple(str(p) for p in idxmls), tuple(names), tuple(p.stat().st_mtime for p in idxmls))
+            mtimes = tuple(p.stat().st_mtime for p in idxmls)
+            shifts, histogram, psms = panel.summary(tuple(str(p) for p in idxmls), tuple(names), mtimes)
+            if not psms.empty:
+                panel.build_caches(results / "insight_cache", idxmls, mtimes, shifts, histogram, psms)
 
     steps.append(("protein tables", in_viewer_scope(protein_tables)))
     steps.append(("mass shifts", mass_shifts))

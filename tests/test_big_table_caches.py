@@ -95,3 +95,30 @@ def test_picked_psm_is_read_from_the_table_cache(monkeypatch, tmp_path):
     assert row["scan"] == 11 and row["charge"] == 3 and row["file"] == "a.mzML"
     assert protein_data.picked_psm(src, None) is None
     assert protein_data.picked_psm(src, "a:7") is None
+
+
+def test_workflow_builds_the_caches_the_viewer_reads(monkeypatch, tmp_path):
+    """build_table_caches (run at the end of a run) writes the very caches the Viewer then loads."""
+    pytest.importorskip("openms_insight")
+    from src.common import insight_tables
+
+    _, _, psms, coverage, entries = _tables()
+    proteins = pd.DataFrame({"accession": ["P1", "P2"], "contaminant": [False, True]})
+    peptides = pd.DataFrame({"accession": ["P1"], "peptide": ["PEPTIDE"]})
+    monkeypatch.setattr(protein_data, "tables", lambda src: (proteins, peptides, psms, coverage, entries))
+    monkeypatch.setattr(protein_data, "summary", lambda src: protein_data.ProteinSummary(proteins, coverage, {}))
+    src = _sources(tmp_path)
+    protein_data.build_table_caches(src)
+
+    def must_not_build():
+        raise AssertionError("the Viewer built a table the workflow had cached")
+
+    shown, args = protein_data._protein_table_args(src, proteins)
+    for data, table_args in (
+        (lambda: shown, args),
+        (must_not_build, protein_data._peptide_table_args(src)),
+        (must_not_build, protein_data._psm_table_args(src)),
+    ):
+        insight_tables.insight_table(data, **table_args)
+    caches = sorted(p.name.split("-")[0] for p in src.cache_dir.iterdir())
+    assert caches == ["protein_peptides", "protein_psms", "proteins"]

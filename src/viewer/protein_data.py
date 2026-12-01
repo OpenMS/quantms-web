@@ -215,23 +215,14 @@ def protein_count(data) -> int:
     return int((~data.proteins["contaminant"].astype(bool)).sum())
 
 
-def protein_table(src: ProteinSources) -> None:
-    """The identified proteins; picking one narrows the components below it."""
-    proteins = summary(src).proteins
-    if not src.fasta_found:
-        st.warning("The FASTA database of this run was not found, so coverage and descriptions cannot be shown.")
-    if proteins.empty:
-        st.info("No target proteins were identified.")
-        return
+def _protein_table_args(src: ProteinSources, proteins: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """The protein table as drawn: its rows and the arguments of its cache."""
     shown = proteins.assign(not_contaminant=~proteins["contaminant"])
-    show_insight_table(
-        shown,
+    return shown, dict(
         name="proteins",
         cache_dir=src.cache_dir,
         source_files=src.source_files,
         extra_key=f"menu-v1|{'per-sample' if src.sample_of else ''}|{sorted(src.conditions.items())}",
-        height=420,
-        state_manager=shared_state(),
         **protein_table_view.settings(
             list(shown.columns),
             protein_numeric_filters(
@@ -241,20 +232,34 @@ def protein_table(src: ProteinSources) -> None:
     )
 
 
-def protein_peptides(src: ProteinSources) -> None:
-    """Coverage and peptides of the picked protein; picking a peptide narrows the PSMs."""
-    state_manager = shared_state()
-    selected = state_manager.get_selection("protein")
-    show_insight_table(
-        lambda: tables(src)[1],
+def protein_table(src: ProteinSources) -> None:
+    """The identified proteins; picking one narrows the components below it."""
+    proteins = summary(src).proteins
+    if not src.fasta_found:
+        st.warning("The FASTA database of this run was not found, so coverage and descriptions cannot be shown.")
+    if proteins.empty:
+        st.info("No target proteins were identified.")
+        return
+    shown, args = _protein_table_args(src, proteins)
+    show_insight_table(shown, height=420, state_manager=shared_state(), **args)
+
+
+def _peptide_table_args(src: ProteinSources) -> dict:
+    """The peptide table as drawn, so the workflow can build the same cache."""
+    return dict(
         name="protein_peptides",
         cache_dir=src.cache_dir,
         source_files=src.source_files,
         extra_key="per-sample" if src.sample_of else "",
-        height=420,
-        state_manager=state_manager,
         **protein_peptides_view.settings(),
     )
+
+
+def protein_peptides(src: ProteinSources) -> None:
+    """Coverage and peptides of the picked protein; picking a peptide narrows the PSMs."""
+    state_manager = shared_state()
+    selected = state_manager.get_selection("protein")
+    show_insight_table(lambda: tables(src)[1], height=420, state_manager=state_manager, **_peptide_table_args(src))
     # The coverage below the table, so the table starts level with the protein table
     if selected:
         found = summary(src)
@@ -276,6 +281,21 @@ def _psm_table_args(src: ProteinSources) -> dict:
 def protein_psms(src: ProteinSources) -> None:
     """PSMs of the picked protein and peptide; picking one shows its spectrum."""
     show_insight_table(lambda: tables(src)[2], height=860, state_manager=shared_state(), **_psm_table_args(src))
+
+
+def build_table_caches(src: ProteinSources) -> None:
+    """Build the caches of the protein, peptide and PSM tables without drawing them.
+
+    Called at the end of a run (``src/viewer/precompute.py``) with the same
+    arguments the Viewer draws them with, so their cache ids match and the
+    Viewer loads them instead of writing millions of rows on first open.
+    """
+    proteins = summary(src).proteins
+    if not proteins.empty:
+        shown, args = _protein_table_args(src, proteins)
+        insight_table(shown, **args)
+    insight_table(lambda: tables(src)[1], **_peptide_table_args(src))
+    insight_table(lambda: tables(src)[2], **_psm_table_args(src))
 
 
 def picked_psm(src: ProteinSources, selected_psm) -> dict | None:
