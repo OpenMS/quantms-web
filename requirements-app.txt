@@ -23,7 +23,7 @@ statsmodels
 # from the CPU index: the default Linux wheel pulls in several GB of CUDA libraries.
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch
-transformers<5
+transformers<6
 numba
 tqdm
 lxml
