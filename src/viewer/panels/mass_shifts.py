@@ -18,8 +18,10 @@ SHIFT_COLUMNS = {
 }
 
 
-
-@st.cache_data(show_spinner="Computing mass shifts...")
+# cache_resource, not cache_data: a hit hands back the cached tables without
+# unpickling a copy, which for millions of PSMs took seconds on every rerun.
+# Callers only read them (they make new frames with assign/filter).
+@st.cache_resource(show_spinner="Computing mass shifts...", max_entries=2)
 def summary(paths: tuple, names: tuple, mtimes: tuple):
     """mass_shift_summary of the filtered PSMs, kept with the run (the workflow computes it at its end)."""
     from src.common.disk_cache import cache_root, file_id, remember

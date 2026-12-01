@@ -31,7 +31,10 @@ def _load_psms(paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple
     return psms, (read_fasta(fasta) if fasta else {})
 
 
-@st.cache_data(show_spinner="Building protein tables...")
+# cache_resource, not cache_data: a hit hands back the cached tables without
+# unpickling a copy, which for millions of PSMs took seconds on every rerun.
+# Callers only read them (they make new frames with assign/filter).
+@st.cache_resource(show_spinner="Building protein tables...", max_entries=2)
 def _load_tables(paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple, conditions: tuple, samples: tuple = ()):
     from src.common.disk_cache import cache_root, file_id, remember
 
