@@ -5,6 +5,7 @@ that took seconds in each component on every rerun. These loaders use
 st.cache_resource, so a second call returns the very same object.
 """
 import pandas as pd
+import pytest
 
 from src.common import disk_cache
 from src.viewer import protein_data
@@ -47,3 +48,50 @@ def test_qc_table_is_shared(monkeypatch, tmp_path):
     qc._load_qc_table.clear()
     args = ((str(tmp_path / "a.idXML"),), (1.0,), ())
     assert qc._load_qc_table(*args) is qc._load_qc_table(*args)
+
+
+def _sources(tmp_path):
+    idxml = tmp_path / "results" / "psm_filter" / "a.idXML"
+    idxml.parent.mkdir(parents=True)
+    idxml.write_text("")
+    return protein_data.ProteinSources(
+        tmp_path, {}, tmp_path / "results" / "insight_cache", [idxml], None, [idxml], ["a.mzML"], {},
+    )
+
+
+def _tables():
+    proteins = pd.DataFrame({"protein": ["P1", "P2"], "contaminant": [False, True]})
+    peptides = pd.DataFrame({"protein": ["P1"], "peptide": ["PEPTIDE"]})
+    psms = pd.DataFrame(
+        {"psm": ["a:0", "a:1"], "accession": ["P1", "P1"], "peptide": ["PEPTIDE", "PEPTIDE"], "file": ["a.mzML"] * 2,
+         "scan": [10, 11], "charge": [2, 3]}
+    )
+    return proteins, peptides, psms, {"P1": [(0, 6)]}, {"P1": ("P1 desc", "PEPTIDEK"), "P9": ("x", "AAA")}
+
+
+def test_summary_keeps_proteins_without_psms(monkeypatch, tmp_path):
+    """The protein table and coverage come from a summary, not from the PSM table."""
+    monkeypatch.setattr(disk_cache, "remember", _passthrough)
+    built = []
+    monkeypatch.setattr(protein_data, "_build_tables", lambda *args: built.append(args) or _tables())
+    protein_data._load_tables.clear()
+    protein_data._load_summary.clear()
+    src = _sources(tmp_path)
+    found = protein_data.summary(src)
+    assert list(found.proteins["protein"]) == ["P1", "P2"]
+    # Only the sequences of proteins with coverage are kept
+    assert found.sequences == {"P1": "PEPTIDEK"}
+    assert protein_data.protein_count(found) == 1
+    assert protein_data.summary(src) is found and len(built) == 1
+
+
+def test_picked_psm_is_read_from_the_table_cache(monkeypatch, tmp_path):
+    """The spectrum reads the picked PSM from the PSM table's cache, not from the full table."""
+    pytest.importorskip("openms_insight")
+    calls = []
+    monkeypatch.setattr(protein_data, "tables", lambda src: calls.append(1) or _tables())
+    src = _sources(tmp_path)
+    row = protein_data.picked_psm(src, "a:1")
+    assert row["scan"] == 11 and row["charge"] == 3 and row["file"] == "a.mzML"
+    assert protein_data.picked_psm(src, None) is None
+    assert protein_data.picked_psm(src, "a:7") is None

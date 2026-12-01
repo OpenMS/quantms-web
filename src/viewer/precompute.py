@@ -81,7 +81,9 @@ def run(workspace: Path, run_id: str, log=print) -> None:
 
         from src.viewer import protein_data
 
-        protein_data.load(SimpleNamespace(workspace=workspace))
+        src = protein_data.sources(SimpleNamespace(workspace=workspace))
+        if src is not None:
+            protein_data.summary(src)
 
     def mass_shifts():
         from src.viewer.panels import mass_shifts as panel

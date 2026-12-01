@@ -43,8 +43,8 @@ def dda_tiles(ctx) -> None:
     if loaded is None:
         return needs_results()
     _, figures, workflow_params, _, _ = loaded
-    data = protein_data.load(ctx)
-    proteins = protein_data.protein_count(data) if data is not None else None
+    src = protein_data.sources(ctx)
+    proteins = protein_data.protein_count(protein_data.summary(src)) if src is not None else None
     fdr = float(workflow_params.get("psm-fdr-percent", 1.0))
     tiles = [
         ("Files", _show(figures["Files"]), f"Filters of this run: {fdr_summary(workflow_params)}."),
