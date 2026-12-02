@@ -1,7 +1,7 @@
 {
     "app-name": "OpenDDA",
     "github-user": "OpenMS",
-    "version": "2.0.0-alpha.1",
+    "version": "2.0.0-alpha.3",
     "repository-name": "quantms-web",
     "branding": {
         "page_icon": "assets/opendda-icon-small-light.svg",
@@ -43,6 +43,9 @@
     "contributors": {
         "enabled": true
     },
+    "captcha": {
+        "enabled": true
+    },
     "online_deployment": false,
     "enable_workspaces": true,
     "test": true,
@@ -59,7 +62,8 @@
         "source_dirs": [
             "example-data/workspaces"
         ],
-        "new_workspace": "default"
+        "new_workspace": "default",
+        "link_folders": ["topp-workflow/runs/*/viewer-cache"]
     },
     "pride_import": {
         "max_download_gb_online": 50
@@ -81,10 +85,20 @@
         "local": "auto",
         "online": "auto"
     },
+    "preload": [
+        "polars",
+        "pandas",
+        "pyopenms",
+        "openms_insight"
+    ],
     "data_import": {
         "enabled": true,
         "max_download_gb_online": 50,
         "allowed_hosts": [],
         "parallel_downloads": 4
+    },
+    "loading_logo": {
+        "light": "assets/opendda-mark-transparent-dark.svg",
+        "dark": "assets/opendda-mark-transparent-light.svg"
     }
 }

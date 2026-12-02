@@ -5,7 +5,6 @@ full-scale runs. An openms-insight ``Table`` caches the data on disk once and
 sends one page at a time; its download button exports every row and column.
 """
 import hashlib
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -14,7 +13,6 @@ import polars as pl
 import streamlit as st
 from openms_insight import Table
 
-ROW_FIELD = "row"
 # Rows sampled when fingerprinting a dataframe that has no source files.
 _FINGERPRINT_SAMPLE_ROWS = 2000
 
@@ -58,47 +56,51 @@ def _default_cache_dir() -> Path:
     return base / "insight_tables"
 
 
-def _cache_key(source_files, extra: str) -> str:
-    """Hash the source files' identity and mtimes, so new results get a new cache."""
-    parts = [extra]
-    for path in source_files:
-        path = Path(path)
-        mtime = path.stat().st_mtime_ns if path.exists() else 0
-        parts.append(f"{path}:{mtime}")
-    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:10]
+def insight_table(
+    data,
+    name: str,
+    cache_dir=None,
+    source_files=(),
+    extra_key: str = "",
+    title: str | None = None,
+    page_size: int = 100,
+    column_overrides: dict | None = None,
+    display: dict | None = None,
+    **table_kwargs,
+) -> Table:
+    """The openms-insight table ``name``, loaded from its cache or built from ``data``, not drawn.
 
-
-def _to_polars(df: pd.DataFrame, column_overrides: dict | None = None) -> tuple[pl.DataFrame, list[dict]]:
-    """Convert to polars with Tabulator-safe field names and column definitions.
-
-    Tabulator reads a "." in a field name as a nested lookup, so such columns get
-    a safe field name and keep their original name as the column title.
+    ``data`` is the table, or a function returning it: with ``source_files``
+    the function is called only when no cache of these files (name, size,
+    modification time) and ``extra_key`` exists, so a page drawing a table of
+    millions of rows does not read it on every rerun. Without
+    ``source_files`` (a table computed in the session) the cache is keyed on a
+    fingerprint of the table's content. The template's ``src/viz/tables.py``
+    builds it.
     """
-    # A named index usually holds the IDs, so keep it as a column
-    df = df.reset_index(drop=all(n is None for n in df.index.names))
-    renames, column_definitions, used = {}, [], {ROW_FIELD}
-    for column in df.columns:
-        field = str(column).replace(".", "_")
-        while field in used:
-            field = f"{field}_"
-        used.add(field)
-        renames[column] = field
-        col_def = {"field": field, "title": str(column), "headerTooltip": True}
-        if pd.api.types.is_numeric_dtype(df[column]):
-            col_def["sorter"] = "number"
-            col_def["hozAlign"] = "right"
-        col_def.update((column_overrides or {}).get(column, {}))
-        column_definitions.append(col_def)
-    df = df.rename(columns=renames)
-    for column in df.columns:
-        if df[column].dtype == object:
-            df[column] = df[column].map(lambda v: None if v is None or v != v else str(v))
-    pl_df = pl.from_pandas(df).with_row_index(ROW_FIELD)
-    return pl_df, column_definitions
+    from src.viz.tables import cached_table, source_key
+
+    cache_dir = Path(cache_dir) if cache_dir else _default_cache_dir()
+    if not source_files:
+        if callable(data):
+            data = data()
+        extra_key = f"{extra_key}|{_fingerprint_dataframe(data)}"
+    return cached_table(
+        name,
+        cache_path=cache_dir,
+        source=source_key(source_files, extra_key),
+        frame=data if callable(data) else (lambda: data),
+        column_overrides=column_overrides,
+        # Every column stays; a table narrower than its columns scrolls sideways
+        display={"collapse_columns": False, **(display or {})},
+        title=title or name,
+        page_size=page_size,
+        **table_kwargs,
+    )
 
 
 def show_insight_table(
-    df: pd.DataFrame,
+    df,
     name: str,
     cache_dir=None,
     source_files=(),
@@ -114,18 +116,18 @@ def show_insight_table(
 ) -> Table:
     """Render ``df`` as a server-side paginated openms-insight table, and return it.
 
-    The cache is keyed on ``source_files`` (path and mtime) and ``extra_key``;
-    when either changes (a rerun, new group assignments) a new cache replaces the
-    old one, so the page never shows a previous run's rows. Without
-    ``source_files`` (a table computed in the session, e.g. a downstream
-    analysis step) it is keyed on a fingerprint of the table's content instead.
+    The cache is keyed on ``source_files`` (name, size and modification time)
+    and ``extra_key``; when either changes (a rerun, new group assignments) a
+    new cache replaces the old one, so the page never shows a previous run's
+    rows. ``df`` may be a function returning the table: it is then called only
+    when the cache is missing (see ``insight_table``).
 
     Insight components request a rerun the first time they render, so don't
     draw one only inside ``if st.button(...):``; keep the result in session
     state and render it outside the button block.
 
     Args:
-        df: Table to show.
+        df: Table to show, or a function returning it.
         name: Stable name for this table; must be unique per page.
         cache_dir: Directory holding openms-insight caches. Defaults to
             ``<workspace>/insight_tables``.
@@ -143,40 +145,19 @@ def show_insight_table(
             the ``display()`` of a table of the visualization library, which
             already leaves out what the installed openms-insight lacks.
         note: Figures of the shown run, added to the info icon.
+        display: Display options that are no part of the cache, such as
+            the ``display()`` of a table of the visualization library, which
+            already leaves out what the installed openms-insight lacks.
         **table_kwargs: Passed on to ``Table`` (e.g. ``initial_sort``).
     """
-    from src.viewer.scope import heading, retitle
+    from src.viewer.scope import heading, retitle, scoped
 
     head = heading(title or name, note=note)
-    cache_dir = Path(cache_dir) if cache_dir else _default_cache_dir()
-    if not source_files:
-        extra_key = f"{extra_key}|{_fingerprint_dataframe(df)}"
-    cache_id = f"{name}_{_cache_key(source_files, extra_key)}"
-
-    if not (cache_dir / cache_id).is_dir():
-        # Drop this table's caches from earlier results before building the new one
-        for stale in cache_dir.glob(f"{name}_" + "?" * 10):
-            shutil.rmtree(stale, ignore_errors=True)
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        pl_df, column_definitions = _to_polars(df, column_overrides)
-        Table(
-            cache_id=cache_id,
-            data=pl_df.lazy(),
-            cache_path=str(cache_dir),
-            column_definitions=column_definitions,
-            index_field=ROW_FIELD,
-            title=title or name,
-            page_size=page_size,
-            **table_kwargs,
-        )
-
-    # Every column stays; a table narrower than its columns scrolls sideways
-    table = retitle(
-        Table(cache_id=cache_id, cache_path=str(cache_dir), collapse_columns=False, **(display or {})),
-        head.get("title"),
+    table = insight_table(
+        df, name, cache_dir, source_files, extra_key, title, page_size, column_overrides,
+        display=display, **table_kwargs,
     )
-    from src.viewer.scope import scoped
-
+    table = retitle(table, head.get("title"))
     table(key=scoped(f"insight_table_{name}"), height=height, state_manager=state_manager, help=head.get("help"))
     return table
 

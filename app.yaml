@@ -133,6 +133,13 @@ deploy:
   docker_compose: true
   desktop:
   - windows
+  # The desktop app's values, read by the template's build-desktop-app.yaml.
+  desktop_app:
+    name: OpenDDA
+    topp_tools: [DecoyDatabase, ProSE, PercolatorAdapter, IDFilter, ProteomicsLFQ, IsobaricAnalyzer,
+      IDMapper, FileMerger, ProteinInference, IDConflictResolver, ProteinQuantifier, FileConverter]
+    openms: "3.6.0"
+    e2e_scenarios: [tests/e2e/electron-workflows.js, tests/e2e/electron-rescoring.js]
   online_deployment: false
 
 # Optional CI checks, all on by default. An app with few CI minutes turns off
@@ -156,9 +163,6 @@ sync:
   - example-data/*
   - assets/*
   - k8s/overlays/*
-  - .github/workflows/build-and-test.yml
-  - .github/kind-config.yaml
-  - .github/workflows/build-desktop-app.yaml
   - docker-compose.yml
   - docs/kubernetes-deployment.md
   - CLAUDE.app.md
@@ -167,6 +171,7 @@ sync:
   - src/WorkflowTest.py
   - src/common/contaminants.py
   - src/common/differential.py
+  - src/common/disk_cache.py
   - src/common/fragment_plots.py
   - src/common/guide.py
   - src/common/insight_tables.py
@@ -188,6 +193,7 @@ sync:
   - tests/test_workspace_sync.py
   - tests/test_workspace_selector.py
   - conda-requirements.txt
+  - requirements-app.txt
   - requirements-nodeps.txt
   - parameter-names.json
   - contributors.json
