@@ -9,6 +9,7 @@ from src.common.qc_plots import (
     precursor_error_histogram,
     precursor_error_ppm,
     psm_qc_table,
+    psm_qvalue_table,
     psms_per_file,
     score_distribution,
 )
@@ -68,6 +69,19 @@ def test_psm_qc_table_reads_hits(tmp_path):
     assert df["percolator_score"].tolist() == [2.5, 1.0, -1.0]
     assert df["q_value"].tolist() == pytest.approx([0.001, 0.02, 0.5])
     assert df["precursor_error_ppm"].tolist()[:2] == pytest.approx([3.0, -4.0], abs=1e-3)
+
+
+def test_psm_qvalue_table_reads_q_values_and_peptides(tmp_path):
+    path = tmp_path / "run1_comet_perc.idXML"
+    _write_idxml(path, [
+        _psm("PEPTIDEK", 2, 3.0, False, 2.5, 0.001),
+        _psm("KEDITPEP", 2, 0.0, True, -1.0, 0.5),
+    ])
+    df = psm_qvalue_table(path, ["run1.mzML"])
+    assert list(df.columns) == ["file", "decoy", "q_value", "sequence"]
+    assert df["sequence"].tolist() == ["PEPTIDEK", "KEDITPEP"]
+    assert df["decoy"].tolist() == [False, True]
+    assert df["q_value"].tolist() == pytest.approx([0.001, 0.5])
 
 
 def test_figures_build(tmp_path):
