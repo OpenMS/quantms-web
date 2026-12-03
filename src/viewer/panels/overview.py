@@ -3,15 +3,15 @@
 from pathlib import Path
 import streamlit as st
 from src.common.empty_result import fdr_summary
-from src.common.overview import run_overview, spectra_file
+from src.common.overview import cached_run_overview, spectra_file
 from src.common.results_helpers import get_run_dir, get_run_params, get_workflow_dir, search_tolerances
 from src.viewer.scope import needs_results
 
 
 @st.cache_data(show_spinner="Summarizing the run...")
 def _overview(workflow_dir: str, files: tuple, precursor_ppm, mtimes: tuple, converted_dir: str | None = None):
-    """run_overview, cached on the inputs' and results' modification times."""
-    return run_overview(workflow_dir, list(files), precursor_ppm=precursor_ppm, converted_dir=converted_dir)
+    """The run summary, kept in memory on the inputs' and results' modification times, and on disk per run."""
+    return cached_run_overview(workflow_dir, list(files), precursor_ppm=precursor_ppm, converted_dir=converted_dir)
 
 
 def load_overview(ctx):
