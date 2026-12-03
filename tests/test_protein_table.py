@@ -118,3 +118,14 @@ def test_psm_ids_match_the_spectrum_viewer_numbering(tmp_path):
     for _, row in psms.iterrows():
         assert viewer.loc[row["psm_id"], "sequence"] == row["peptide"]
         assert viewer.loc[row["psm_id"], "scan_id"] == row["scan"]
+
+
+def test_coverage_box_keeps_one_height_for_every_protein():
+    """Picking a longer protein must not push the views below the box down."""
+    from src.common.protein_table import COVERAGE_ROWS, coverage_placeholder
+
+    short = coverage_html("ACDEFGHIK", np.array([False] * 9))
+    long = coverage_html("A" * 2000, np.array([False] * 2000))
+    empty = coverage_placeholder("Pick a protein")
+    height = f"height:calc(1.7em * {COVERAGE_ROWS})"
+    assert all(height in box and "overflow-y:auto" in box for box in (short, long, empty))

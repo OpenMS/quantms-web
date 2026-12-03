@@ -20,7 +20,7 @@ import streamlit as st
 from src.common.contaminants import is_contaminant
 from src.common.fractions import fraction_samples
 from src.common.insight_tables import insight_table, show_insight_table
-from src.common.protein_table import build_tables, collect_psms, coverage_html, read_fasta
+from src.common.protein_table import build_tables, collect_psms, coverage_html, coverage_placeholder, read_fasta
 from src.common.result_filters import add_protein_flags, file_conditions, max_replicates, protein_numeric_filters
 from src.common.results_helpers import get_run_dir, get_run_params
 from src.viewer.scope import heading, retitle, scoped, shared_state
@@ -277,11 +277,13 @@ def protein_peptides(src: ProteinSources) -> None:
         lambda: tables(src)[1], height=420, state_manager=state_manager,
         display=_place(protein_peptides_view), **_peptide_table_args(src),
     )
-    # The coverage below the table, so the table starts level with the protein table
-    if selected:
-        found = summary(src)
-        if selected in found.coverage and selected in found.sequences:
-            st.html(coverage_html(found.sequences[selected], found.coverage[selected]))
+    # The coverage below the table, so the table starts level with the protein table.
+    # The box is always drawn at one height, so picking a protein moves nothing below it.
+    found = summary(src) if selected else None
+    if found is not None and selected in found.coverage and selected in found.sequences:
+        st.html(coverage_html(found.sequences[selected], found.coverage[selected]))
+    else:
+        st.html(coverage_placeholder("Pick a protein to see which residues its peptides cover."))
 
 
 def _psm_table_args(src: ProteinSources) -> dict:

@@ -182,8 +182,24 @@ def build_tables(
     return proteins, peptides, psms_long, coverage
 
 
-def coverage_html(sequence: str, mask: np.ndarray, block: int = 10, per_row: int = 50) -> str:
-    """The protein sequence in blocks of ``block`` residues, covered residues highlighted."""
+COVERAGE_ROWS = 8
+"""Rows of the coverage box: it keeps this height for every protein, so the
+views below it do not move when another protein is picked."""
+
+_COVERAGE_STYLE = (
+    "<style>.covmap{font-family:monospace;font-size:14px;line-height:1.7;white-space:pre;"
+    "height:calc(1.7em * %d);overflow-y:auto;box-sizing:content-box}"
+    ".covmap .cov{background:#d7f5ea;color:#065f46;font-weight:600}"
+    ".covmap .pos{color:#a1a1aa}.covmap .hint{font-family:inherit;color:#a1a1aa;white-space:normal}</style>"
+)
+
+
+def coverage_html(sequence: str, mask: np.ndarray, block: int = 10, per_row: int = 50, rows: int = COVERAGE_ROWS) -> str:
+    """The protein sequence in blocks of ``block`` residues, covered residues highlighted.
+
+    The box is ``rows`` lines high whatever the sequence's length (a longer one
+    scrolls), so picking another protein does not move what is drawn below it.
+    """
     lines = []
     for row_start in range(0, len(sequence), per_row):
         blocks = []
@@ -194,10 +210,10 @@ def coverage_html(sequence: str, mask: np.ndarray, block: int = 10, per_row: int
                 chars.append(f'<span class="cov">{residue}</span>' if mask[i] else residue)
             blocks.append("".join(chars))
         lines.append(f'<span class="pos">{row_start + 1:>5}</span> ' + " ".join(blocks))
-    return (
-        "<style>.covmap{font-family:monospace;font-size:14px;line-height:1.7;white-space:pre}"
-        ".covmap .cov{background:#d7f5ea;color:#065f46;font-weight:600}"
-        ".covmap .pos{color:#a1a1aa}</style>"
-        '<div class="covmap">' + "\n".join(lines) + "</div>"
-    )
+    return _COVERAGE_STYLE % rows + '<div class="covmap">' + "\n".join(lines) + "</div>"
+
+
+def coverage_placeholder(text: str, rows: int = COVERAGE_ROWS) -> str:
+    """An empty coverage box of the same height, with ``text`` in it."""
+    return _COVERAGE_STYLE % rows + f'<div class="covmap"><span class="hint">{html.escape(text)}</span></div>'
 
