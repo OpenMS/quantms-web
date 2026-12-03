@@ -80,6 +80,14 @@ COMPONENTS = {
         "many 1+ ones point to contamination. Most peptides should have no missed cleavage; a large "
         "share with one or more means the digestion was incomplete."
     ),
+    "sample_chemistry": (
+        "Per file, whether the identified peptides fit the chemistry the search assumed. The share of "
+        "peptides with a cysteine is set against the share the identified proteins' tryptic peptides "
+        "would give: far fewer mean the cysteines were alkylated differently from the search's fixed "
+        "modification, or not at all. Many missed cleavages mean an incomplete digest or another enzyme. "
+        "With TMT or iTRAQ searched on K as a variable modification, the share of peptides with a K that "
+        "carry the label shows whether the labelling was complete. A note names each share that looks off."
+    ),
     "protein_table": (
         "Every identified protein with its peptides, PSMs, sequence coverage and the files it was found "
         "in. Contaminants (common lab proteins such as keratins and trypsin) are hidden; untick the "
