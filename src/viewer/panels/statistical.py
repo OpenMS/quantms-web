@@ -3,7 +3,17 @@
 import polars as pl
 import streamlit as st
 from src.common.common import save_params
-from src.common.differential import CHANGE_DEFAULTS, CHANGE_KEYS, change_cutoffs
+from src.common.differential import (
+    ALL_GROUPS,
+    CHANGE_DEFAULTS,
+    CHANGE_KEYS,
+    PAIR_SEPARATOR,
+    change_cutoffs,
+    orient,
+    pair_choice,
+    pair_metadata,
+    tested_groups,
+)
 from src.common.insight_tables import show_insight_table
 from src.common.results_helpers import (
     get_abundance_data,
@@ -72,8 +82,35 @@ def render(ctx) -> None:
             st.error("❌ Statistical testing requires at least 2 unique sample groups.")
             return
 
+        # Which groups the test compares. With more than two groups a test of
+        # all of them at once (an F-test) says a protein differs somewhere, not
+        # where, and has no direction; comparing two groups gives the fold
+        # change the volcano plot and the comparison table show.
+        pair = tested_groups(unique_groups, params.get("postproc-compare-groups"))
+        if group_count > 2:
+            pairs = [pair_choice(a, b) for a in unique_groups for b in unique_groups if a != b]
+            options = pairs + [ALL_GROUPS]
+            current = pair_choice(*pair) if pair else ALL_GROUPS
+            choice = st.selectbox(
+                "Compare",
+                options=options,
+                index=options.index(current),
+                format_func=lambda o: (
+                    "All groups at once (does a protein differ anywhere)" if o == ALL_GROUPS
+                    else "{1} vs. {0}".format(*o.split(PAIR_SEPARATOR, 1))
+                ),
+                help="The fold change is the second group relative to the first: positive means higher in it.",
+            )
+            if choice != params.get("postproc-compare-groups"):
+                params["postproc-compare-groups"] = choice
+                # The result shown belongs to the groups compared before
+                st.session_state.pop("statistics_df", None)
+                st.session_state.pop("comparison_settings", None)
+            pair = tested_groups(unique_groups, choice)
+        test_groups = 2 if pair else group_count
+
         # Route available method options dynamically based on the group count
-        if group_count == 2:
+        if test_groups == 2:
             method_options = ["limma_like", "welch", "paired"]
             help_text = "'limma_like' uses Empirical Bayes variance shrinking. 'welch' is for unequal variances. 'paired' is for dependent samples."
         else:
@@ -139,14 +176,14 @@ def render(ctx) -> None:
         try:
             # Execute Chain 1: Calculate core statistics (Adds log2FC, stat, p-value)
             stats_lazy = calculate_statistical_tests(
-                quantification_data=stats_lazy, metadata=metadata_pl, method=selected_method
+                quantification_data=stats_lazy, metadata=pair_metadata(metadata_pl, pair), method=selected_method
             )
 
             # Execute Chain 2: Adjust Multiple Testing (Adds p-adj)
             stats_lazy = adjust_fdr_lazy(quantification_data=stats_lazy, strategy=selected_fdr)
 
             # Resolve lazy graph optimization tree and bring back to pandas memory
-            statistics_df = stats_lazy.collect().to_pandas()
+            statistics_df = orient(stats_lazy.collect().to_pandas(), pair)
 
             # 💾 Save processing checkpoint inside Session State for Downstream (e.g., Volcano plot, Volcano/Heatmap UI)
             st.session_state["statistics_df"] = statistics_df

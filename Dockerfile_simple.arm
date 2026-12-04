@@ -64,7 +64,7 @@ SHELL ["mamba", "run", "-n", "streamlit-env", "/bin/bash", "-c"]
 
 #################################### install streamlit
 # install packages
-COPY requirements.txt requirements-nodeps.tx[t] ./
+COPY requirements.txt requirements-app.tx[t] requirements-nodeps.tx[t] ./
 RUN mamba install pip
 
 # Command line tools an app installs from conda-forge (SIRIUS, for example),
@@ -86,10 +86,13 @@ RUN touch /tmp/app-env/conda-requirements.txt \
         mamba install -y -n streamlit-env -c conda-forge --file /tmp/app-env/conda-specs.txt "python=${py}=*_cpython"; \
     fi && rm -rf /tmp/app-env
 RUN python -m pip install --upgrade pip
-RUN python -m pip install -r requirements.txt
-# Packages whose own pins conflict with the app's (numpy<2 next to pyOpenMS
-# 3.6, for example), one per line in the app's optional requirements-nodeps.txt,
-# installed without their dependencies; requirements.txt lists those it needs.
+# The app's own Python packages, in its optional requirements-app.txt (it owns
+# that file, so template syncs never touch it), resolved together with
+# requirements.txt. Packages whose own pins conflict with the app's (numpy<2
+# next to pyOpenMS 3.6, for example) go one per line in its optional
+# requirements-nodeps.txt and are installed without their dependencies;
+# requirements.txt or requirements-app.txt lists those they need.
+RUN python -m pip install -r requirements.txt $([ -f requirements-app.txt ] && echo -r requirements-app.txt)
 RUN if [ -f requirements-nodeps.txt ]; then python -m pip install --no-deps -r requirements-nodeps.txt; fi
 
 # AlphaPeptDeep's pretrained models, fetched at build time so the spectrum
@@ -134,8 +137,6 @@ COPY .streamlit/ /app/.streamlit/
 
 COPY clean-up-workspaces.py /app/clean-up-workspaces.py
 
-# add cron job to the crontab
-RUN echo "0 3 * * * /root/miniforge3/envs/streamlit-env/bin/python /app/clean-up-workspaces.py >> /app/clean-up-workspaces.log 2>&1" | crontab -
 
 # Number of Streamlit server instances for load balancing (default: 1 = no load balancer)
 # Set to >1 to enable nginx load balancer with multiple Streamlit instances
@@ -179,6 +180,19 @@ RUN --mount=type=secret,id=github_token \
 
 # make sure that mamba environment is used
 SHELL ["mamba", "run", "-n", "streamlit-env", "/bin/bash", "-c"]
+
+# Run as an unprivileged user, uid 1000, the user the Kubernetes manifests
+# name too. What the entrypoint writes (Redis data, the nginx configuration,
+# pid files) goes to /var/lib/openms, and a new volume on
+# /workspaces-streamlit-template starts out owned by this user. A volume
+# made for an image that ran as root is handed over once
+# (docs/deployment.md, "Running as a non-root user").
+RUN userdel -r ubuntu 2>/dev/null || true \
+    && groupadd -g 1000 openms \
+    && useradd -u 1000 -g 1000 -m -s /bin/bash openms \
+    && mkdir -p /var/lib/openms \
+    && chown 1000:1000 /var/lib/openms /workspaces-streamlit-template
+USER 1000:1000
 
 EXPOSE $PORT
 ENTRYPOINT ["/app/entrypoint.sh"]

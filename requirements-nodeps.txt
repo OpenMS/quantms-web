@@ -1,4 +1,5 @@
-# Installed with `pip install --no-deps` after requirements.txt, which lists
-# their dependencies (Dockerfiles, desktop apps, CI).
+# Installed with `pip install --no-deps` after requirements.txt and
+# requirements-app.txt (Dockerfiles, desktop apps, CI); requirements-app.txt
+# lists the dependencies these packages need.
 # peptdeep pins numpy<2; pyOpenMS 3.6 needs numpy>=2, and peptdeep runs on it.
 peptdeep==1.5.1
