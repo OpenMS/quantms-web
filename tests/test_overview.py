@@ -189,3 +189,32 @@ def test_run_overview_diagnosis_columns(tmp_path):
     assert row["At window edge (%)"] == 25.0
     # Without a ppm tolerance the edge stays empty
     assert pd.isna(run_overview(wf, [str(a)])[0].iloc[0]["At window edge (%)"])
+
+
+def test_cached_run_overview_is_read_back_whole(tmp_path, monkeypatch):
+    """The run summary is kept as one file and read back without parsing the inputs again."""
+    from src.common import overview
+
+    wf = tmp_path / "topp-workflow"
+    (wf).mkdir()
+    (wf / "params.json").write_text("{}")
+    a = tmp_path / "a.mzML"
+    _mzml(a, n_ms2=4)
+    _idxml(wf / "results" / "psm_filter" / "a_filter.idXML", [
+        ("PEPTIDEK", 2, _mz("PEPTIDEK", 2, ppm=2.0), "target"),
+    ])
+
+    first = overview.cached_run_overview(wf, [str(a)], precursor_ppm=10.0)
+    assert list((wf / "viewer-cache").glob("run_overview-*.pkl"))
+
+    def fail(*args, **kwargs):
+        raise AssertionError("the inputs were read again")
+
+    monkeypatch.setattr(overview, "run_overview", fail)
+    again = overview.cached_run_overview(wf, [str(a)], precursor_ppm=10.0)
+    pd.testing.assert_frame_equal(first[0], again[0])
+    assert first[1] == again[1]
+
+    # Other settings or another result file are computed again
+    with pytest.raises(AssertionError):
+        overview.cached_run_overview(wf, [str(a)], precursor_ppm=20.0)
