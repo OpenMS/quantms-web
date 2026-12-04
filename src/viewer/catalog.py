@@ -18,6 +18,7 @@ _COMPONENTS = [
     ("quant_summary", "Quantification summary", QUANTIFICATION, "quant_summary"),
     ("sample_counts", "Counts per sample", IDENTIFICATION, "samples"),
     ("id_diagnostics", "Files with few identifications", IDENTIFICATION, "diagnostics"),
+    ("search_checks", "Search checks", IDENTIFICATION, "search_checks"),
     ("qc_scores", "Score distribution", IDENTIFICATION, "qc_scores"),
     ("qc_mass_error", "Precursor mass error", IDENTIFICATION, "qc_mass_error"),
     ("charge_cleavage", "Charge states and missed cleavages", IDENTIFICATION, "charge_cleavage"),
@@ -61,6 +62,7 @@ NEEDS = {
     "qc_mass_error": "identification",
     "charge_cleavage": "identification",
     "id_diagnostics": "identification",
+    "search_checks": "identification",
     "protein_table": "identification",
     "protein_peptides": "identification",
     "protein_psms": "identification",
@@ -141,6 +143,7 @@ PRESETS = [
             # the likely causes of a file falling short are sentences
             ["sample_counts"],
             ["id_diagnostics"],
+            ["search_checks"],
             ["qc_scores", "qc_mass_error"],
             ["charge_cleavage"],
             ["comparison_missing_values", "comparison_normalization"],
