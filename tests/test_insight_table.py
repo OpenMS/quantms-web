@@ -1,9 +1,12 @@
-"""Tests for the OpenMS-Insight table helpers in src/common/insight_tables.py."""
+"""Tests for the OpenMS-Insight table helpers: src/common/insight_tables.py and the
+template's src/viz/tables.py it builds the tables with."""
 import numpy as np
 import pandas as pd
 import polars as pl
 
-from src.common.insight_tables import ROW_FIELD, _fingerprint_dataframe, _to_polars
+from src.common.insight_tables import _fingerprint_dataframe
+from src.viz.tables import ROW_FIELD
+from src.viz.tables import table_frame as _to_polars
 
 
 def _abundance_df():
@@ -108,3 +111,21 @@ def test_to_polars_applies_column_overrides():
     assert by_title["a.b"]["formatter"] == "money"
     assert by_title["a.b"]["field"] == "a_b"
     assert by_title["c"]["visible"] is False
+
+
+def test_table_from_a_function_reads_it_only_without_a_cache(tmp_path, monkeypatch):
+    """With source files, a table given as a function is read only when its cache is missing."""
+    from src.common import insight_tables
+
+    monkeypatch.setattr(insight_tables.Table, "__call__", lambda self, **kw: None)
+    source = tmp_path / "a.idXML"
+    source.write_text("x")
+    reads = []
+
+    def frame():
+        reads.append(1)
+        return _abundance_df()
+
+    for _ in range(3):
+        insight_tables.show_insight_table(frame, "t", tmp_path / "cache", source_files=[source])
+    assert len(reads) == 1

@@ -57,9 +57,43 @@ def test_test_falls_back_to_limma_for_more_groups():
     assert valid_test("anova", 3) == "anova"
     assert valid_test("anova", 2) == "limma_like"
     df, groups = _table(n_groups=3)
-    settings = {**default_settings(), "postproc-stat-test": "welch"}
+    settings = {**default_settings(), "postproc-stat-test": "welch", "postproc-compare-groups": "all"}
     out = run_differential(df, groups, "ProteinName", settings)
     assert out["stat_test"] == "limma_like"
+    assert out["tested_groups"] is None
+
+
+def test_more_groups_compare_two_of_them():
+    from src.common.differential import comparison_groups, pair_choice
+
+    df, groups = _table(n_groups=3)
+    # Default: the first and the last group, tested as a pair (welch is allowed)
+    settings = {**default_settings(), "postproc-stat-test": "welch"}
+    out = run_differential(df, groups, "ProteinName", settings)
+    assert out["tested_groups"] == ("g0", "g2") == comparison_groups(groups, list(groups), "")
+    assert out["stat_test"] == "welch"
+    # g1 holds the ten proteins that are up: g1 vs. g0 finds them, positive
+    settings["postproc-compare-groups"] = pair_choice("g0", "g1")
+    stats = run_differential(df, groups, "ProteinName", settings)["statistics_df"].set_index("ProteinName")
+    assert (stats.loc[[f"P{i:05d}" for i in range(10)], "log2FC"] > 2).all()
+    # The other way round flips the sign
+    settings["postproc-compare-groups"] = pair_choice("g1", "g0")
+    flipped = run_differential(df, groups, "ProteinName", settings)
+    assert flipped["tested_groups"] == ("g1", "g0")
+    flipped_stats = flipped["statistics_df"].set_index("ProteinName")
+    assert np.allclose(flipped_stats["log2FC"], -stats["log2FC"], equal_nan=True)
+    assert np.allclose(flipped_stats["p-value"], stats["p-value"], equal_nan=True)
+
+
+def test_stale_pair_falls_back_to_first_and_last_group():
+    from src.common.differential import tested_groups
+
+    assert tested_groups(["b", "a", "c"], "x|a") == ("a", "c")
+    assert tested_groups(["b", "a", "c"], "c|b") == ("c", "b")
+    assert tested_groups(["b", "a", "c"], "all") is None
+    # Two groups are always the pair, also when "all" was stored
+    assert tested_groups(["b", "a"], "all") == ("a", "b")
+    assert tested_groups(["a"], "") is None
 
 
 def test_saved_settings_win_over_defaults_and_are_described():

@@ -20,6 +20,7 @@ _COMPONENTS = [
     ("id_diagnostics", "Files with few identifications", IDENTIFICATION, "diagnostics"),
     ("qc_scores", "Score distribution", IDENTIFICATION, "qc_scores"),
     ("qc_mass_error", "Precursor mass error", IDENTIFICATION, "qc_mass_error"),
+    ("charge_cleavage", "Charge states and missed cleavages", IDENTIFICATION, "charge_cleavage"),
     ("protein_table", "Proteins", IDENTIFICATION, "protein_table"),
     ("protein_peptides", "Peptides of the picked protein", IDENTIFICATION, "protein_peptides"),
     ("protein_psms", "PSMs of the picked peptide", IDENTIFICATION, "protein_psms"),
@@ -59,6 +60,7 @@ NEEDS = {
     "sample_counts": "identification",
     "qc_scores": "search",
     "qc_mass_error": "identification",
+    "charge_cleavage": "identification",
     "id_diagnostics": "identification",
     "protein_table": "identification",
     "protein_peptides": "identification",
@@ -142,6 +144,7 @@ PRESETS = [
             ["sample_counts"],
             ["id_diagnostics"],
             ["qc_scores", "qc_mass_error"],
+            ["charge_cleavage"],
             ["sample_correlation"],
             ["comparison_missing_values", "comparison_normalization"],
             ["comparison_imputed_values", "comparison_pvalues"],
@@ -238,6 +241,10 @@ def panel(module: str) -> Callable:
     return import_module(f"src.viewer.panels.{module}").render
 
 
+# Session key: the components whose title ``draw`` put above them last time
+TITLED_KEY = "_viewer_titled"
+
+
 def draw(module: str, ctx: ViewerContext, name: str = "") -> None:
     """Draw one component (or comparison step) for the context's run.
 
@@ -250,9 +257,17 @@ def draw(module: str, ctx: ViewerContext, name: str = "") -> None:
 
     # The component's main Insight view takes its title and help (scope.heading);
     # a component that has none gets its title above it
+    # A title known from the last run is drawn before the panel, so it stays in
+    # place while the panel reruns instead of disappearing and pushing the page
     slot = st.empty() if name in LABELS else None
+    titled = st.session_state.setdefault(TITLED_KEY, set())
+    drawn = False
     if slot is not None:
         st.session_state[COMPONENT_KEY] = name
+        if name in titled:
+            with slot.container():
+                _title(name)
+            drawn = True
     run_id = ctx.run_id
     if name and name not in EXPERIMENT_WIDE:
         run_id = experiment_member(ctx, name)
@@ -260,9 +275,17 @@ def draw(module: str, ctx: ViewerContext, name: str = "") -> None:
         with experiment(run_id, ctx.index, single=ctx.single):
             panel(module)(replace(ctx, run_id=run_id) if run_id != ctx.run_id else ctx)
     finally:
-        if slot is not None and st.session_state.pop(COMPONENT_KEY, None) == name:
-            with slot.container():
-                _title(name)
+        if slot is not None:
+            if st.session_state.pop(COMPONENT_KEY, None) == name:
+                titled.add(name)
+                if not drawn:
+                    with slot.container():
+                        _title(name)
+            else:
+                # A view took the title (scope.heading)
+                titled.discard(name)
+                if drawn:
+                    slot.empty()
 
 
 def _title(name: str) -> None:

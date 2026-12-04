@@ -906,7 +906,7 @@ class WorkflowTest(WorkflowManager):
             version_key = f"_design-{Path(self.workflow_dir).name}-mzML-files"
             st.session_state[version_key] = st.session_state.get(version_key, 0) + 1
 
-        self.ui.experimental_design("mzML-files", name="Samples")
+        self.ui.experimental_design("mzML-files", name="Samples", suggest=True)
 
         prefix = self.parameter_manager.param_prefix
         changed = False

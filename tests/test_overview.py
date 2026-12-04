@@ -130,6 +130,26 @@ def test_run_overview(tmp_path):
     assert figures["Files"] == 2
 
 
+def test_run_overview_counts_vendor_files_from_their_mzml(tmp_path):
+    """A .raw input's MS2 spectra come from its converted mzML, so PSMs per MS2 is filled."""
+    from src.common.overview import run_overview
+
+    wf = tmp_path / "topp-workflow"
+    raw = tmp_path / "a.raw"
+    raw.write_bytes(b"vendor")
+    converted = wf / "converted-mzML"
+    converted.mkdir(parents=True)
+    _mzml(converted / "a.mzML", n_ms2=5)
+    _idxml(wf / "results" / "psm_filter" / "a_filter.idXML", [
+        ("PEPTIDEK", 2, _mz("PEPTIDEK", 2, ppm=2.0), "target"),
+    ])
+
+    assert pd.isna(run_overview(wf, [str(raw)])[0].iloc[0]["MS2 spectra"])
+    per_file, figures = run_overview(wf, [str(raw)], converted_dir=converted)
+    assert per_file.iloc[0]["MS2 spectra"] == 5
+    assert figures["PSMs per MS2 (%)"] == 20.0
+
+
 def test_run_overview_file_without_psms(tmp_path):
     """A file whose PSMs were all filtered out counts as zero, not as a crash."""
     from src.common.overview import run_overview

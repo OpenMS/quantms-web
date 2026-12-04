@@ -23,7 +23,7 @@ def render(ctx) -> None:
     if values is not None and values.size:
         missing = round(100 * float(((values != values) | (values == 0)).mean()), 1)
     up = down = None
-    direction = comparison_groups(sample_group_map, sample_cols) if len(groups) >= 2 else None
+    direction = comparison_groups(sample_group_map, sample_cols, ctx.params.get("postproc-compare-groups")) if len(groups) >= 2 else None
     fc, padj = change_cutoffs(ctx.params)
     if direction:
         statistics_df = ensure_group_comparison(ctx.params, show_errors=False)

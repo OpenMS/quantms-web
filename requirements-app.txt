@@ -1,0 +1,32 @@
+# OpenDDA's own Python packages, installed together with the template-owned
+# requirements.txt (Dockerfiles, desktop apps, CI). This file is app-owned:
+# template syncs never touch it, and Dependabot updates it in this repository.
+streamlit_plotly_events
+scipy
+scikit-learn
+polars>=1.0.0
+# Forces polars to prefer its most CPU-compatible native runtime.
+# Without this, polars can select an AVX-optimized runtime (e.g. runtime-32)
+# that access-violation crashes (0xC0000005 in _polars_runtime.pyd) on some
+# CPUs (seen on AMD Threadripper PRO 3995WX on Windows) during dataframe ops.
+polars-runtime-compat
+cython
+easypqp>=0.1.34
+pyprophet>=2.2.0
+mygene
+statsmodels
+
+# Predicted fragment spectra next to measured PSMs (AlphaPeptDeep). peptdeep
+# itself is in requirements-nodeps.txt: it pins numpy<2, which pyOpenMS 3.6
+# cannot use, and runs on numpy 2. Its dependencies are listed here. torch comes
+# from the CPU index: the default Linux wheel pulls in several GB of CUDA libraries.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+transformers<6
+numba
+tqdm
+lxml
+pyteomics<6
+alphabase>=1.5.0
+alpharaw>=0.2.0
+pywin32; sys_platform == "win32"

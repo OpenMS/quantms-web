@@ -18,6 +18,7 @@
     "postproc-scaling": "None",
     "postproc-stat-test": "limma_like",
     "postproc-fdr": "BH",
+    "postproc-compare-groups": "",
     "postproc-change-fc": 1.0,
     "postproc-change-padj": 0.05
 }
