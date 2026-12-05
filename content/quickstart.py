@@ -7,6 +7,7 @@ and TMT) and guidance for getting started with the analysis pipeline.
 
 import streamlit as st
 from src.common.common import get_branding, page_setup
+from src.common.contributors import render_contributors
 from src.common.guide import page_link
 from src.common.installers import installers_available, render_installer_buttons
 
@@ -183,3 +184,5 @@ A **workspace** keeps your files, settings and results together.
 - **On your own computer**, create a separate workspace per project in the sidebar.
 """
     )
+
+render_contributors()
