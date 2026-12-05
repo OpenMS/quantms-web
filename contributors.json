@@ -1,9 +1,34 @@
 {
-  "repository": "streamlit-template",
-  "name": "OpenMS web app template",
-  "lead": "The OpenMS web app framework is open source, built on OpenMS.",
-  "framework": "first",
+  "repository": "quantms-web",
+  "name": "OpenDDA",
   "groups": [
+    {
+      "title": "This app",
+      "people": [
+        "t0mdavid-m",
+        "hjn0415a",
+        "JKVISION1101",
+        "timosachsenberg"
+      ]
+    },
+    {
+      "title": "OpenMS tools and workflows behind this app",
+      "people": [
+        "ypriverol",
+        "timosachsenberg",
+        "jpfeuffer",
+        "cbielow",
+        "hendrikweisser",
+        "hroest",
+        "aiche",
+        "oliveralka",
+        "poshul",
+        "pati-ni",
+        "lars20070",
+        "Leon-Bichmann",
+        "mwalzer"
+      ]
+    },
     {
       "title": "Interactive visualizations (OpenMS-Insight)",
       "github": "t0mdavid-m/OpenMS-Insight",
@@ -19,41 +44,25 @@
         "PhilippKaulich",
         "JKVISION1101"
       ]
-    },
-    {
-      "title": "OpenMS tools behind the example workflow",
-      "people": [
-        "timosachsenberg",
-        "hroest",
-        "jpfeuffer",
-        "cbielow",
-        "oliveralka",
-        "poshul",
-        "axelwalter",
-        "enetz",
-        "hendrikweisser",
-        "aiche",
-        "ahmedskhalil",
-        "grosenberger"
-      ]
     }
   ],
   "names": {
-    "timosachsenberg": "Timo Sachsenberg",
-    "hroest": "Hannes Röst",
-    "jpfeuffer": "Julianus Pfeuffer",
-    "cbielow": "Chris Bielow",
-    "oliveralka": "Oliver Alka",
-    "poshul": "Samuel Wein",
-    "axelwalter": "Axel Walter",
-    "enetz": "Eugen Netz",
-    "hendrikweisser": "Hendrik Weisser",
     "aiche": "Stephan Aiche",
-    "ahmedskhalil": "Ahmed Khalil",
-    "grosenberger": "George Rosenberger",
-    "t0mdavid-m": "Tom David Müller",
+    "cbielow": "Chris Bielow",
+    "hendrikweisser": "Hendrik Weisser",
     "hjn0415a": "Yoo HoJun",
+    "hroest": "Hannes Röst",
     "JKVISION1101": "Jaekwan Kim",
-    "PhilippKaulich": "Philipp T. Kaulich"
+    "jpfeuffer": "Julianus Pfeuffer",
+    "lars20070": "Lars Nilse",
+    "Leon-Bichmann": "Leon Bichmann",
+    "mwalzer": "Mathias Walzer",
+    "oliveralka": "Oliver Alka",
+    "pati-ni": "Nikos Patikas",
+    "PhilippKaulich": "Philipp T. Kaulich",
+    "poshul": "Samuel Wein",
+    "t0mdavid-m": "Tom David Müller",
+    "timosachsenberg": "Timo Sachsenberg",
+    "ypriverol": "Yasset Perez-Riverol"
   }
 }
