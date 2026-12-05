@@ -215,6 +215,20 @@ def protein_count(data) -> int:
     return int((~data.proteins["contaminant"].astype(bool)).sum())
 
 
+def _place(view, *args) -> dict:
+    """Where a table sits among proteins, peptides and PSMs, from the library.
+
+    Enter (or a double click) goes one table down, Backspace one up, and each
+    table says where its picked row is ("3 of 132") and what the tables above
+    narrow it to. The library's ``display()`` leaves out what the installed
+    openms-insight lacks; a template older than it gives no options at all.
+    """
+    from openms_insight import Table
+
+    display = getattr(view, "display", None)
+    return display(Table, *args) if display else {}
+
+
 def _protein_table_args(src: ProteinSources, proteins: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """The protein table as drawn: its rows and the arguments of its cache."""
     shown = proteins.assign(not_contaminant=~proteins["contaminant"])
@@ -241,7 +255,7 @@ def protein_table(src: ProteinSources) -> None:
         st.info("No target proteins were identified.")
         return
     shown, args = _protein_table_args(src, proteins)
-    show_insight_table(shown, height=420, state_manager=shared_state(), **args)
+    show_insight_table(shown, height=420, state_manager=shared_state(), display=_place(protein_table_view), **args)
 
 
 def _peptide_table_args(src: ProteinSources) -> dict:
@@ -259,7 +273,10 @@ def protein_peptides(src: ProteinSources) -> None:
     """Coverage and peptides of the picked protein; picking a peptide narrows the PSMs."""
     state_manager = shared_state()
     selected = state_manager.get_selection("protein")
-    show_insight_table(lambda: tables(src)[1], height=420, state_manager=state_manager, **_peptide_table_args(src))
+    show_insight_table(
+        lambda: tables(src)[1], height=420, state_manager=state_manager,
+        display=_place(protein_peptides_view), **_peptide_table_args(src),
+    )
     # The coverage below the table, so the table starts level with the protein table.
     # The box is always drawn at one height, so picking a protein moves nothing below it.
     found = summary(src) if selected else None
@@ -282,7 +299,10 @@ def _psm_table_args(src: ProteinSources) -> dict:
 
 def protein_psms(src: ProteinSources) -> None:
     """PSMs of the picked protein and peptide; picking one shows its spectrum."""
-    show_insight_table(lambda: tables(src)[2], height=860, state_manager=shared_state(), **_psm_table_args(src))
+    show_insight_table(
+        lambda: tables(src)[2], height=860, state_manager=shared_state(),
+        display=_place(protein_psms_view), **_psm_table_args(src),
+    )
 
 
 def build_table_caches(src: ProteinSources) -> None:

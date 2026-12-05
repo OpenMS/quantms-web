@@ -65,6 +65,7 @@ def insight_table(
     title: str | None = None,
     page_size: int = 100,
     column_overrides: dict | None = None,
+    display: dict | None = None,
     **table_kwargs,
 ) -> Table:
     """The openms-insight table ``name``, loaded from its cache or built from ``data``, not drawn.
@@ -91,7 +92,7 @@ def insight_table(
         frame=data if callable(data) else (lambda: data),
         column_overrides=column_overrides,
         # Every column stays; a table narrower than its columns scrolls sideways
-        display={"collapse_columns": False},
+        display={"collapse_columns": False, **(display or {})},
         title=title or name,
         page_size=page_size,
         **table_kwargs,
@@ -109,6 +110,7 @@ def show_insight_table(
     page_size: int = 100,
     state_manager=None,
     column_overrides: dict | None = None,
+    display: dict | None = None,
     note: str | None = None,
     **table_kwargs,
 ) -> Table:
@@ -139,14 +141,21 @@ def show_insight_table(
         column_overrides: Extra Tabulator column settings per column name,
             e.g. a ``formatter``. openms-insight stores floats as float32, so
             a column of rounded values needs one to display without noise.
+        display: Display options that are no part of the cache, such as
+            the ``display()`` of a table of the visualization library, which
+            already leaves out what the installed openms-insight lacks.
         note: Figures of the shown run, added to the info icon.
+        display: Display options that are no part of the cache, such as
+            the ``display()`` of a table of the visualization library, which
+            already leaves out what the installed openms-insight lacks.
         **table_kwargs: Passed on to ``Table`` (e.g. ``initial_sort``).
     """
     from src.viewer.scope import heading, retitle, scoped
 
     head = heading(title or name, note=note)
     table = insight_table(
-        df, name, cache_dir, source_files, extra_key, title, page_size, column_overrides, **table_kwargs
+        df, name, cache_dir, source_files, extra_key, title, page_size, column_overrides,
+        display=display, **table_kwargs,
     )
     table = retitle(table, head.get("title"))
     table(key=scoped(f"insight_table_{name}"), height=height, state_manager=state_manager, help=head.get("help"))
