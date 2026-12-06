@@ -14,8 +14,8 @@
     {
       "title": "OpenMS tools and workflows behind this app",
       "people": [
-        "ypriverol",
         "timosachsenberg",
+        "ypriverol",
         "jpfeuffer",
         "cbielow",
         "hendrikweisser",
