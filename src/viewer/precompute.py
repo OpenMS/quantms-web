@@ -95,10 +95,25 @@ def run(workspace: Path, run_id: str, log=print) -> None:
         idxmls = _idxmls(results / "psm_filter")
         if idxmls:
             mtimes = tuple(p.stat().st_mtime for p in idxmls)
-            shifts, histogram, psms = panel.summary(tuple(str(p) for p in idxmls), tuple(names), mtimes)
-            if not psms.empty:
-                panel.build_caches(results / "insight_cache", idxmls, mtimes, shifts, histogram, psms)
+            paths = tuple(str(p) for p in idxmls)
+            shifts, histogram, n_psms = panel.summary(paths, tuple(names), mtimes)
+            if n_psms:
+                panel.build_caches(
+                    results / "insight_cache", idxmls, mtimes, shifts, histogram,
+                    lambda: panel.psm_table(paths, tuple(names)),
+                )
 
+    def spectrum_headers():
+        # What the first PSM spectrum of each file reads from its mzML header
+        from src.common import spectrum_view
+        from src.common.identified_spectra import spectra_sources
+
+        for f in spectra_sources(mzml_files, results):
+            if f is not None and f.suffix.lower() == ".mzml":
+                spectrum_view.kept_instrument(str(f))
+                spectrum_view.kept_isolation_windows(str(f))
+
+    steps.append(("spectrum headers", spectrum_headers))
     steps.append(("protein tables", in_viewer_scope(protein_tables)))
     steps.append(("mass shifts", mass_shifts))
     steps.append(("group comparison", comparison))
