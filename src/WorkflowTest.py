@@ -86,6 +86,9 @@ SEARCH_INCLUDE = [
     "Search:precursor:mass_tolerance_lower", "Search:precursor:mass_tolerance_upper",
     "Search:precursor:mass_tolerance_unit", "Search:precursor:isotopes",
     "Search:fragment:mass_tolerance", "Search:fragment:mass_tolerance_unit",
+    # A first pass measures each file's mass errors and tightens the windows to them;
+    # Explore results shows the windows used (Precursor mass error)
+    "Search:calibration:enabled",
 ]
 # Decoys come from the database step, rescoring and FDR from the steps after the search.
 SEARCH_EXCLUDE = [

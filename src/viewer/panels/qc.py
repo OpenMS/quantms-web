@@ -11,7 +11,9 @@ from src.common.insight_tables import plot_cache
 from src.common.qc_plots import (
     fdr_cutoff, mass_error_histogram, psm_qc_table, psms_per_file, score_histogram,
 )
-from src.common.results_helpers import get_run_dir, get_run_params, search_results_dir
+from src.common.calibration import STATUS_HELP, calibration_enabled, calibration_table, set_tolerances_line
+from src.common.insight_tables import show_insight_table
+from src.common.results_helpers import get_run_dir, get_run_params, search_results_dir, search_tolerances
 from src.viewer.scope import heading, needs_results, scoped, shared_state, zoom
 
 
@@ -87,4 +89,39 @@ def mass_error(ctx) -> None:
     _series(
         "qc_mass_error", data, precursor_mass_error.settings(), detail=f"median {median:+.2f} ppm",
         note=f"Target PSMs at {fdr * 100:.3g} % PSM FDR, isotope errors removed.",
+    )
+    calibrated_windows(ctx)
+
+
+def calibrated_windows(ctx) -> None:
+    """Per file, the mass windows the search used after its calibration pass (only when it was on)."""
+    workflow_params = get_run_params(ctx.workspace)
+    if not calibration_enabled(workflow_params):
+        return
+    results_dir = get_run_dir(ctx.workspace) / "results"
+    files = sorted((results_dir / "psm_filter").glob("*.idXML")) or sorted(search_results_dir(results_dir).glob("*.idXML"))
+    mzml_names = [Path(f).name for f in workflow_params.get("mzML-files", []) or []]
+    tolerances = search_tolerances(workflow_params)
+    table = calibration_table(files, mzml_names, tolerances)
+    if table.empty:
+        return
+    show_insight_table(
+        table,
+        name="calibrated_windows",
+        cache_dir=results_dir / "insight_cache",
+        source_files=files,
+        extra_key=repr(sorted(tolerances.items())),
+        title="Mass windows after calibration",
+        note=(
+            "The search first measured each file's mass errors on its most intense spectra and searched "
+            "it with windows tightened to them. " + set_tolerances_line(tolerances)
+        ),
+        height=min(400, 110 + 40 * len(table)),
+        layout="fitColumns",
+        column_overrides={
+            "File": {"widthGrow": 4, "minWidth": 220},
+            "Precursor": {"widthGrow": 1, "minWidth": 100, "hozAlign": "right", "headerTooltip": "Precursor window searched"},
+            "Fragment": {"widthGrow": 1, "minWidth": 100, "hozAlign": "right", "headerTooltip": "Fragment tolerance searched"},
+            "Calibrated": {"widthGrow": 3, "minWidth": 150, "hozAlign": "left", "headerTooltip": STATUS_HELP},
+        },
     )
