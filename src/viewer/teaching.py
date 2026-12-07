@@ -67,6 +67,12 @@ COMPONENTS = {
         "peak of target PSMs at high scores, apart from the decoys. The grey line names the score the "
         "PSM FDR lets pass."
     ),
+    "qc_qvalue_curve": (
+        "How many target PSMs, and how many peptides, pass each q-value cutoff. The grey line is "
+        "the PSM FDR of the run. Left of it is what a stricter cutoff would cost; right of it, what a "
+        "looser one would gain. A curve still climbing steeply at the line means many matches sit just "
+        "above the cutoff."
+    ),
     "qc_mass_error": (
         "The difference between measured and expected precursor mass of the target PSMs, in ppm, after "
         "removing picks of a 13C isotope peak. A peak away from zero means the instrument was "

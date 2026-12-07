@@ -141,6 +141,36 @@ def precursor_error_histogram(df: pd.DataFrame) -> go.Figure:
     return fig
 
 
+QVALUE_COLUMNS = ["file", "decoy", "q_value", "sequence"]
+
+
+@per_file
+def psm_qvalue_table(idxml_path: Path, mzml_names=None) -> pd.DataFrame:
+    """One row per spectrum (its top hit) with its q-value and peptide.
+
+    Apart from ``psm_qc_table``, so its disk caches stay valid.
+    """
+    _, peptides = load_idxml(idxml_path)
+    file = extract_filename_from_idxml(Path(idxml_path), mzml_names)
+    records = []
+    for pep in peptides:
+        hits = pep.getHits()
+        if not hits:
+            continue
+        hit = hits[0]
+        q_value = _meta(hit, Q_VALUE_KEYS)
+        if np.isnan(q_value) and pep.getScoreType().lower() in ("q-value", "fdr"):
+            # FalseDiscovery without Percolator writes the q-value as the score
+            q_value = float(hit.getScore())
+        records.append({
+            "file": file,
+            "decoy": _is_decoy(hit),
+            "q_value": q_value,
+            "sequence": hit.getSequence().toString(),
+        })
+    return pd.DataFrame(records, columns=QVALUE_COLUMNS)
+
+
 def psms_per_file(df: pd.DataFrame) -> pd.DataFrame:
     """Target PSMs per run (file, PSMs), so a failed or weak run stands out."""
     files = sorted(df["file"].unique())
