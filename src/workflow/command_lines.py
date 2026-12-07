@@ -20,6 +20,7 @@ after the other. Streamlit-free.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import shlex
 import sys
@@ -68,6 +69,28 @@ class _Paths:
         self.app_dir = Path(os.path.normpath(self.base)) if app_dir else None
         self.with_paths = with_paths
         self.used: set = set()
+        # The folder DATA stands for: the deepest one holding every input kept
+        # elsewhere (``find_data_root``), so files of the same name in
+        # different folders stay apart
+        self.data_root: Optional[str] = None
+
+    def outside(self, value) -> Optional[str]:
+        """``value`` as an absolute path when it lies outside the workspace and the app."""
+        path = self.absolute(value)
+        if path is None:
+            return None
+        if any(_within(path, f) is not None for f in (self.workspace, self.app_dir)):
+            return None
+        return path
+
+    def find_data_root(self, values: Iterable) -> None:
+        outside = [p for p in (self.outside(v) for v in values) if p]
+        if not outside or len({ntpath.splitdrive(p)[0].upper() for p in outside}) > 1:
+            return  # none, or on several drives: each keeps its whole path (``split``)
+        try:
+            self.data_root = os.path.commonpath(sorted({os.path.dirname(p) for p in outside})) or None
+        except ValueError:
+            self.data_root = None
 
     def absolute(self, value) -> Optional[str]:
         """``value`` as an absolute path when it is one; None when it is not a path.
@@ -82,7 +105,9 @@ class _Paths:
         if "/" not in value and os.sep not in value:
             return None
         candidate = os.path.normpath(self.base / value)
-        return candidate if os.path.isdir(os.path.dirname(candidate)) else None
+        if os.path.isdir(os.path.dirname(candidate)) or _within(candidate, self.workspace) is not None:
+            return candidate  # (a folder in the workspace may be gone since: a temporary one)
+        return None
 
     def split(self, path: str) -> tuple:
         """(variable, path below it); variable None keeps the path as it is."""
@@ -93,7 +118,13 @@ class _Paths:
             rel = _within(path, folder)
             if rel is not None:
                 return variable, rel
-        return "DATA", Path(path.replace("\\", "/")).name
+        rel = _within(path, Path(self.data_root)) if self.data_root else None
+        if rel is None:
+            # No folder holds every input (several drives on Windows): the
+            # whole path below DATA, its drive as a folder, so no two collide
+            drive, rest = ntpath.splitdrive(path)
+            rel = "/".join(p for p in [drive.rstrip(":")] + rest.replace("\\", "/").split("/") if p)
+        return "DATA", rel
 
     def shell(self, value: str) -> str:
         """``value`` as one shell word."""
@@ -163,6 +194,47 @@ def _output_folders(step: dict, paths: _Paths) -> List[str]:
     return folders
 
 
+def _values(item) -> Iterable:
+    """Every string in a Python tool's parameters."""
+    if isinstance(item, dict):
+        for v in item.values():
+            yield from _values(v)
+    elif isinstance(item, list):
+        for v in item:
+            yield from _values(v)
+    elif isinstance(item, str):
+        yield item
+
+
+def _moves(progress: Optional[dict]) -> dict:
+    """Files the app renamed after a tool wrote them (``record_alias`` without a
+    note: a converted mzML moved from its temporary name), by their first name."""
+    return {a["source"]: path for path, a in ((progress or {}).get("aliases") or {}).items()
+            if isinstance(a, dict) and a.get("source") and not a.get("note")}
+
+
+def _went_on(steps: List[dict], number: int, index: int) -> bool:
+    """Whether the app's run went on after command ``index`` of step ``number``
+    failed: its step leaves failed files out (``allow_failed``), or a later
+    step of the same tool tried its input again (a conversion with another
+    reader). A failed command the run stopped at stops the script too."""
+    step = steps[number]
+    files = step.get("files") or []
+    if step.get("allow_failed") and any(isinstance(f, dict) and f.get("status") == "done" for f in files):
+        return True  # (with every file failed, run_topp() failed and the run stopped)
+    io = (step.get("provenance") or {}).get("io") or []
+    inputs = set((io[index] if index < len(io) and isinstance(io[index], dict) else {}).get("inputs") or [])
+    if not inputs:
+        return False
+    for later in steps[number + 1:]:
+        if later.get("tool") != step.get("tool"):
+            continue
+        for entry in (later.get("provenance") or {}).get("io") or []:
+            if isinstance(entry, dict) and inputs & set(entry.get("inputs") or []):
+                return True
+    return False
+
+
 def script_lines(progress: Optional[dict], workspace: Path, app_dir: Optional[Path] = None,
                  with_paths: bool = False, title: str = "") -> List[str]:
     """The lines of the script for the steps in ``progress`` (see the module).
@@ -173,6 +245,12 @@ def script_lines(progress: Optional[dict], workspace: Path, app_dir: Optional[Pa
     body: List[str] = []
     steps = [s for s in (progress or {}).get("steps") or []
              if (s.get("provenance") or {}).get("commands") and s.get("kind") != "download"]
+    paths.find_data_root(
+        # (the program, a command's first word, is left out: Python is named python3)
+        [str(w) for s in steps for c in s["provenance"]["commands"] if isinstance(c, list) for w in c[1:]]
+        + [v for s in steps for v in _values(s["provenance"].get("params_file"))]
+    )
+    moves = _moves(progress)
     for number, step in enumerate(steps, 1):
         provenance = step["provenance"]
         kind = provenance.get("kind", "")
@@ -185,12 +263,14 @@ def script_lines(progress: Optional[dict], workspace: Path, app_dir: Optional[Pa
         folders = _output_folders(step, paths)
         if folders:
             body.append("mkdir -p " + " ".join(folders))
-        for command in commands:
+        files = step.get("files") or []
+        io = provenance.get("io") or []
+        for index, command in enumerate(commands):
             words = []
             for i, word in enumerate(command):
                 word = str(word)
                 if word == PARAMS_FILE:
-                    params_path = str(Path(workspace, ".commands", f"step{number}-params.json"))
+                    params_path = str(Path(paths.workspace, ".commands", f"step{number}-params.json"))
                     params_word = paths.shell(params_path)
                     body += [f"mkdir -p {paths.shell(str(Path(params_path).parent))}",
                              f"cat > {params_word} <<JSON",
@@ -198,7 +278,20 @@ def script_lines(progress: Optional[dict], workspace: Path, app_dir: Optional[Pa
                     words.append(params_word)
                     continue
                 words.append(_program(word, kind, i) or paths.shell(word))
-            body.append(" \\\n    ".join(_wrap(words)))
+            line = " \\\n    ".join(_wrap(words))
+            failed = index < len(files) and isinstance(files[index], dict) and files[index].get("status") == "failed"
+            if failed and _went_on(steps, number - 1, index):
+                # The app's run went on without this file (or tried another
+                # way), so the script does too
+                line += " \\\n    || echo " + shlex.quote(
+                    f"{step.get('tool', '')} failed here in the app's run too; going on") + " >&2"
+            body.append(line)
+            outputs = (io[index] if index < len(io) and isinstance(io[index], dict) else {}).get("outputs") or []
+            for output in outputs:
+                if not failed and output in moves:
+                    target = moves[output]
+                    body.append(f"mkdir -p {paths.shell(str(Path(paths.absolute(target) or target).parent))}"
+                                f" && mv -f {paths.shell(output)} {paths.shell(target)}")
     if not body:
         return []
     head = ["#!/usr/bin/env bash", f"# {title}" if title else "# The command lines of a run",

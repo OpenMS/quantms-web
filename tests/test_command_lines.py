@@ -209,3 +209,125 @@ def test_paths_relative_to_the_app_become_variables(tmp_path):
     assert "Trypsin/P" in lines and "../" not in lines
     local = "\n".join(script_lines(progress, Path("../workspaces-app/ws"), app, with_paths=True))
     assert str(run / "b.fasta") in local
+
+
+def test_a_relative_workspace_keeps_the_parameters_file_in_it(tmp_path):
+    """The parameters file of a Python step is named by $WORKSPACE, also when the
+    app passed the workspace relative to its folder."""
+    app = tmp_path / "app"
+    app.mkdir()
+    (tmp_path / "workspaces-app" / "ws").mkdir(parents=True)
+    progress = {"steps": [{"tool": "tool.py", "provenance": {
+        "kind": "python", "program": "tool.py",
+        "commands": [["python3", "src/python-tools/tool.py", PARAMS_FILE]],
+        "params_file": {"in": ["../workspaces-app/ws/wf/a.mzML"]},
+    }}]}
+    lines = "\n".join(script_lines(progress, Path("../workspaces-app/ws"), app))
+    assert 'cat > "$WORKSPACE"/.commands/step1-params.json <<JSON' in lines
+    assert '"${WORKSPACE}/wf/a.mzML"' in lines
+    assert "../" not in lines
+
+
+def test_inputs_of_the_same_name_in_different_folders_stay_apart(tmp_path):
+    progress = {"steps": [{"tool": "FakeCopy", "provenance": {
+        "kind": "topp", "program": "FakeCopy",
+        "commands": [["FakeCopy", "-in", "/data/A/s.mzML", "-out", str(tmp_path / "ws" / "a.mzML")],
+                     ["FakeCopy", "-in", "/data/B/s.mzML", "-out", str(tmp_path / "ws" / "b.mzML")]],
+    }}]}
+    lines = "\n".join(script_lines(progress, tmp_path / "ws", tmp_path / "app"))
+    assert '"$DATA"/A/s.mzML' in lines and '"$DATA"/B/s.mzML' in lines
+
+
+def test_the_script_goes_on_where_the_run_did_and_renames_converted_files(tmp_path):
+    """A command that failed in the app's run (allow_failed, or a conversion tried
+    again another way) does not stop the script, and a converted file is moved
+    from its temporary name as the app moved it."""
+    ws = tmp_path / "ws"
+    part = str(ws / "wf" / "converted-mzML" / ".a-x" / "a.part.mzML")
+    done = str(ws / "wf" / "converted-mzML" / "a.mzML")
+    progress = {
+        "steps": [{"tool": "FileConverter", "files": [{"status": "failed"}, {"status": "done"}],
+                   "provenance": {
+                       "kind": "topp", "program": "FileConverter",
+                       "commands": [["FileConverter", "-in", "/data/b.raw", "-out", part + "x"],
+                                    ["FileConverter", "-in", "/data/a.raw", "-out", part]],
+                       "io": [{"inputs": ["/data/b.raw"], "outputs": [part + "x"]},
+                              {"inputs": ["/data/a.raw"], "outputs": [part]}]}},
+                  # the conversion tried again with the default reader
+                  {"tool": "FileConverter", "files": [{"status": "done"}],
+                   "provenance": {
+                       "kind": "topp", "program": "FileConverter",
+                       "commands": [["FileConverter", "-in", "/data/b.raw", "-out", part + "y"]],
+                       "io": [{"inputs": ["/data/b.raw"], "outputs": [part + "y"]}]}}],
+        "aliases": {done: {"source": part, "note": ""},
+                    str(ws / "c.mzML"): {"source": "/data/c.mzML", "note": "converted to mzML in an earlier run"}},
+    }
+    lines = script_lines(progress, ws, tmp_path / "app")
+    text = "\n".join(lines)
+    assert "failed here in the app" in text and "going on" in text
+    assert text.count("|| echo") == 1
+    assert ('mv -f "$WORKSPACE"/wf/converted-mzML/.a-x/a.part.mzML "$WORKSPACE"/wf/converted-mzML/a.mzML'
+            in text)
+    assert "c.mzML" not in text
+
+
+def _picker_step(statuses, allow_failed=False):
+    names = "ab"[:len(statuses)]
+    step = {"tool": "PeakPickerHiRes", "files": [{"status": st} for st in statuses],
+            "provenance": {"kind": "topp", "program": "PeakPickerHiRes",
+                           "commands": [["PeakPickerHiRes", "-in", f"/data/{n}.mzML", "-out", f"/data/out/{n}.mzML"]
+                                        for n in names],
+                           "io": [{"inputs": [f"/data/{n}.mzML"], "outputs": [f"/data/out/{n}.mzML"]}
+                                  for n in names]}}
+    if allow_failed:
+        step["allow_failed"] = True
+    return step
+
+
+@pytest.mark.parametrize("statuses, allow_failed, goes_on", [
+    (["failed"], False, False),               # a required command: the run stopped
+    (["failed", "done"], True, True),         # left out, the run went on
+    (["failed", "failed"], True, False),      # every file failed: run_topp() failed
+])
+def test_a_command_the_run_stopped_at_stops_the_script(tmp_path, statuses, allow_failed, goes_on):
+    """Only a failure the run went on after is let through; the script ends as
+    the run did when the same commands fail again."""
+    progress = {"steps": [_picker_step(statuses, allow_failed)]}
+    text = "\n".join(script_lines(progress, tmp_path / "ws", tmp_path / "app"))
+    assert ("|| echo" in text) == goes_on
+    if shutil.which("bash") is None:
+        return
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    tool = bin_dir / "PeakPickerHiRes"
+    # fails on a.mzML, as in the run; succeeds on the others
+    tool.write_text('#!/bin/sh\ncase "$2" in */a.mzML) exit 1;; esac\n'
+                    'case "$2" in */b.mzML) [ "$(cat "$0.fail_b" 2>/dev/null)" = 1 ] && exit 1;; esac\nexit 0\n')
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    if statuses.count("failed") == 2:
+        Path(str(tool) + ".fail_b").write_text("1")
+    (tmp_path / "data").mkdir()
+    script = tmp_path / "commands.sh"
+    script.write_text(text + "\n")
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", DATA=str(tmp_path / "data"))
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
+    assert (result.returncode == 0) == goes_on, result.stderr
+
+
+def test_inputs_on_several_drives_keep_their_whole_paths():
+    """Without a folder holding every input (two Windows drives), each input keeps
+    its whole path below DATA, so files of the same name stay apart, in command
+    lines and in a Python tool's parameters."""
+    from src.workflow.command_lines import _Paths
+    paths = _Paths(Path("/ws"), Path("/app"), False)
+    paths.find_data_root(["C:\\data\\A\\s.mzML", "D:\\data\\B\\s.mzML"])
+    assert paths.data_root is None
+    assert paths.shell("C:\\data\\A\\s.mzML") == '"$DATA"/C/data/A/s.mzML'
+    assert paths.shell("D:\\data\\B\\s.mzML") == '"$DATA"/D/data/B/s.mzML'
+    progress = {"steps": [{"tool": "tool", "files": [{"status": "done"}], "provenance": {
+        "kind": "python", "program": "tool",
+        "commands": [["python", "tool.py", "{params-file}", "C:\\data\\A\\s.mzML"]],
+        "params_file": {"in": ["C:\\data\\A\\s.mzML", "D:\\data\\B\\s.mzML"]}}}]}
+    text = "\n".join(script_lines(progress, Path("/ws"), Path("/app")))
+    assert '"$DATA"/C/data/A/s.mzML' in text
+    assert "${DATA}/C/data/A/s.mzML" in text and "${DATA}/D/data/B/s.mzML" in text
