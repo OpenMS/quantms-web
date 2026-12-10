@@ -4,6 +4,7 @@ import streamlit as st
 from src.common.common import page_setup
 from src.viewer.catalog import LABELS, PRESETS
 from src.viewer.teaching import COMPONENTS, VIEWS, anchor
+from src.viewer.troubleshooting import ANCHOR, ENTRIES, GROUPS
 
 page_setup(captcha=False)
 st.title("📖 Understand your Results")
@@ -30,3 +31,16 @@ if others:
     for name in others:
         st.subheader(LABELS[name], anchor=anchor(name))
         st.markdown(COMPONENTS[name])
+
+st.header("Troubleshooting", anchor=ANCHOR)
+st.markdown(
+    "What to do when a run identifies or quantifies less than expected. The "
+    "**Identification diagnostics** and the explanation of a run without results link "
+    "each cause they name to its answer here."
+)
+for group in GROUPS:
+    st.divider()
+    st.caption(f"**{group.upper()}**")
+    for entry in (e for e in ENTRIES.values() if e["group"] == group):
+        st.subheader(entry["question"], anchor=entry["id"])
+        st.markdown(entry["answer"])
