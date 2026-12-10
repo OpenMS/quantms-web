@@ -249,8 +249,8 @@ def build_tables(
             "length": len(sequence) or np.nan,
         }
         if protein_q:
-            q = protein_q.get(accession, np.nan)
-            row[PROTEIN_Q_COLUMN] = float(f"{q:.3g}") if not np.isnan(q) else np.nan
+            # full precision: the table filters on it (q <= 0.01); the display rounds it
+            row[PROTEIN_Q_COLUMN] = float(protein_q.get(accession, np.nan))
         for column in columns:
             label = column if sample_of_file else Path(column).stem
             row[f"PSMs {label}"] = int(per_file.get(column, 0))

@@ -56,7 +56,7 @@ def _load_tables(
     files = tuple(file_id(p, root) for p in paths)
     return remember(
         root, "protein_tables",
-        ("protein_tables", 3, files, fasta and file_id(fasta), mzml_names, conditions, samples,
+        ("protein_tables", 4, files, fasta and file_id(fasta), mzml_names, conditions, samples,
          qvalues and file_id(qvalues)),
         lambda: _build_tables(paths, fasta, mtimes, mzml_names, conditions, samples, qvalues),
     )
@@ -209,7 +209,7 @@ def _load_summary(
     files = tuple(file_id(p, root) for p in paths)
     return remember(
         root, "protein_summary",
-        ("protein_summary", 2, files, fasta and file_id(fasta), mzml_names, conditions, samples,
+        ("protein_summary", 3, files, fasta and file_id(fasta), mzml_names, conditions, samples,
          qvalues and file_id(qvalues)),
         lambda: _build_summary(key),
     )

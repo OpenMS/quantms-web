@@ -188,6 +188,20 @@ def test_build_tables_adds_protein_qvalues():
     })
     fasta = {"P1": ("one", "PEPTIDEK"), "P2": ("two", "SAMPLER")}
     proteins = build_tables(psms, fasta, ["a.mzML"], protein_q={"P1": 0.0040404})[0].set_index("accession")
-    assert proteins.loc["P1", "protein q-value"] == 0.00404
+    assert proteins.loc["P1", "protein q-value"] == 0.0040404
     assert np.isnan(proteins.loc["P2", "protein q-value"])
     assert "protein q-value" not in build_tables(psms, fasta, ["a.mzML"])[0].columns
+
+
+def test_protein_qvalues_keep_full_precision_at_the_cutoffs():
+    """A protein just above a suggested FDR cutoff must not pass a q <= cutoff filter."""
+    psms = pd.DataFrame({
+        "file": ["a.mzML", "a.mzML"], "scan": [1, 2], "rt": [1.0, 2.0], "mz": [400.0, 500.0], "charge": [2, 2],
+        "peptide": ["PEPTIDEK", "SAMPLER"], "sequence": ["PEPTIDEK", "SAMPLER"], "score": [0.1, 0.2],
+        "q_value": [0.001, 0.002], "proteins": [["P1"], ["P2"]],
+    })
+    fasta = {"P1": ("one", "PEPTIDEK"), "P2": ("two", "SAMPLER")}
+    proteins = build_tables(psms, fasta, ["a.mzML"], protein_q={"P1": 0.01004, "P2": 0.05004})[0]
+    q = proteins.set_index("accession")["protein q-value"]
+    assert not (q <= 0.01).any()
+    assert list(proteins.loc[proteins["protein q-value"] <= 0.05, "accession"]) == ["P1"]
