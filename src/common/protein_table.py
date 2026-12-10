@@ -108,16 +108,112 @@ def coverage_mask(protein_sequence: str, peptides) -> np.ndarray:
     return mask
 
 
+PROTEIN_Q_COLUMN = "protein q-value"
+
+# Where a run keeps its protein-level FDR, first found wins: the label-free
+# mzTab of ProteomicsLFQ, else the isobaric path's consensusXML after
+# protein inference (conflicts resolved, filtered, as inferred).
+PROTEIN_Q_FILES = (
+    "quant_results/openms_quant.mzTab",
+    "protein/ID_mapper_merge_epi_filter_resconf.consensusXML",
+    "protein/ID_mapper_merge_epi_filter.consensusXML",
+    "protein/ID_mapper_merge_epi.consensusXML",
+)
+
+
+def _is_q_value_type(name: str) -> bool:
+    name = (name or "").lower()
+    return "q-value" in name or "qvalue" in name
+
+
+def _keep_best(found: dict, accession: str, value: float) -> None:
+    if accession and accession != "null" and not np.isnan(value):
+        found[accession] = min(found.get(accession, value), value)
+
+
+def protein_qvalues_mztab(path) -> dict[str, float]:
+    """Accession -> protein q-value from an mzTab's protein section.
+
+    Every member of an indistinguishable group gets the group's q-value. Empty
+    when the file's protein score is not a q-value.
+    """
+    found, header, is_q = {}, None, False
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.startswith("MTD\tprotein_search_engine_score[1]"):
+                is_q = _is_q_value_type(line)
+            elif line.startswith("PRH\t"):
+                header = line.rstrip("\n").split("\t")
+            elif line.startswith("PRT\t") and header and is_q:
+                row = dict(zip(header, line.rstrip("\n").split("\t")))
+                try:
+                    value = float(row.get("best_search_engine_score[1]", "null"))
+                except ValueError:
+                    continue
+                members = [row.get("accession", "")]
+                members += (row.get("ambiguity_members") or "null").split(",")
+                for accession in members:
+                    _keep_best(found, accession.strip(), value)
+            elif line.startswith(("PEH", "PSH", "SMH")):
+                break
+    return found
+
+
+def protein_qvalues_consensusxml(path) -> dict[str, float]:
+    """Accession -> protein q-value from the protein identifications of a consensusXML."""
+    from xml.etree.ElementTree import iterparse
+
+    found, is_q = {}, False
+    for event, element in iterparse(str(path), events=("start", "end")):
+        tag = element.tag.rsplit("}", 1)[-1]
+        if event == "start" and tag == "ProteinIdentification":
+            is_q = _is_q_value_type(element.get("score_type", ""))
+        elif event == "end" and tag == "ProteinHit" and is_q:
+            try:
+                value = float(element.get("score", "nan"))
+            except ValueError:
+                value = np.nan
+            _keep_best(found, element.get("accession", ""), value)
+            element.clear()
+        elif event == "start" and tag == "consensusElementList":
+            break
+    return found
+
+
+def protein_qvalue_file(results_dir) -> Path | None:
+    """The file of a run's results that holds its protein q-values, if any."""
+    for name in PROTEIN_Q_FILES:
+        path = Path(results_dir, name)
+        if path.is_file():
+            return path
+    return None
+
+
+def protein_qvalues(path) -> dict[str, float]:
+    """Accession -> protein q-value of a file ``protein_qvalue_file`` found; empty if unreadable."""
+    if not path:
+        return {}
+    try:
+        if str(path).endswith(".mzTab"):
+            return protein_qvalues_mztab(path)
+        return protein_qvalues_consensusxml(path)
+    except (OSError, SyntaxError):
+        return {}
+
+
 def build_tables(
     psms: pd.DataFrame,
     fasta: dict[str, tuple[str, str]],
     files: list[str],
     sample_of_file: dict[str, str] | None = None,
+    protein_q: dict[str, float] | None = None,
 ):
     """Proteins, peptide-to-protein and PSM-to-protein tables.
 
     With ``sample_of_file`` (file name to sample name, for a run whose samples
     were split into fractions), the per-file counts are per sample instead.
+    With ``protein_q`` (accession to protein q-value), the proteins get a
+    ``protein q-value`` column; proteins it does not name have none.
 
     Peptides and PSMs are in long format (one row per protein they map to), so
     selecting a protein filters them by its accession.
@@ -152,6 +248,9 @@ def build_tables(
             "found in": f"{per_file.size} of {len(columns)}",
             "length": len(sequence) or np.nan,
         }
+        if protein_q:
+            # full precision: the table filters on it (q <= 0.01); the display rounds it
+            row[PROTEIN_Q_COLUMN] = float(protein_q.get(accession, np.nan))
         for column in columns:
             label = column if sample_of_file else Path(column).stem
             row[f"PSMs {label}"] = int(per_file.get(column, 0))

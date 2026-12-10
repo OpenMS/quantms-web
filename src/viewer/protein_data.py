@@ -20,11 +20,15 @@ import streamlit as st
 from src.common.contaminants import is_contaminant
 from src.common.fractions import fraction_samples
 from src.common.insight_tables import insight_table, show_insight_table
-from src.common.protein_table import build_tables, collect_psms, coverage_html, coverage_placeholder, read_fasta
+from src.common.protein_table import (
+    PROTEIN_Q_COLUMN, build_tables, collect_psms, coverage_html, coverage_placeholder, protein_qvalue_file,
+    protein_qvalues, read_fasta,
+)
 from src.common.result_filters import add_protein_flags, file_conditions, max_replicates, protein_numeric_filters
 from src.common.results_helpers import get_run_dir, get_run_params
 from src.viewer.scope import heading, retitle, scoped, shared_state
 
+from src.viz.columns import SCIENTIFIC
 from src.viz.identification import protein_peptides as protein_peptides_view
 from src.viz.identification import protein_psms as protein_psms_view
 from src.viz.identification import protein_table as protein_table_view
@@ -41,22 +45,32 @@ def _load_psms(paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple
 # unpickling a copy, which for millions of PSMs took seconds on every rerun.
 # Callers only read them (they make new frames with assign/filter).
 @st.cache_resource(show_spinner="Building protein tables...", max_entries=2)
-def _load_tables(paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple, conditions: tuple, samples: tuple = ()):
+def _load_tables(
+    paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple, conditions: tuple, samples: tuple = (),
+    qvalues: str | None = None,
+):
     from src.common.disk_cache import cache_root, file_id, remember
 
     # Kept with the run, so the tables the workflow built at its end (precompute) are read, not built again
     root = cache_root(Path(paths[0]))
     files = tuple(file_id(p, root) for p in paths)
     return remember(
-        root, "protein_tables", ("protein_tables", 2, files, fasta and file_id(fasta), mzml_names, conditions, samples),
-        lambda: _build_tables(paths, fasta, mtimes, mzml_names, conditions, samples),
+        root, "protein_tables",
+        ("protein_tables", 4, files, fasta and file_id(fasta), mzml_names, conditions, samples,
+         qvalues and file_id(qvalues)),
+        lambda: _build_tables(paths, fasta, mtimes, mzml_names, conditions, samples, qvalues),
     )
 
 
-def _build_tables(paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple, conditions: tuple, samples: tuple):
+def _build_tables(
+    paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple, conditions: tuple, samples: tuple,
+    qvalues: str | None = None,
+):
     psms, fasta_entries = _load_psms(paths, fasta, mtimes, mzml_names)
     files = sorted(psms["file"].unique())
-    proteins, peptides, psms_long, coverage = build_tables(psms, fasta_entries, files, dict(samples) or None)
+    proteins, peptides, psms_long, coverage = build_tables(
+        psms, fasta_entries, files, dict(samples) or None, protein_qvalues(qvalues),
+    )
     if not proteins.empty:
         proteins = add_protein_flags(proteins, psms_long, dict(conditions), dict(samples) or None)
     return proteins, peptides, psms_long, coverage, fasta_entries
@@ -75,6 +89,8 @@ class ProteinSources:
     mzml_names: list
     conditions: dict
     sample_of: dict = field(default_factory=dict)
+    # the run's file with protein-level q-values (LFQ mzTab or isobaric consensusXML)
+    qvalue_path: Path | None = None
 
     @property
     def fasta_found(self) -> bool:
@@ -94,6 +110,7 @@ class ProteinSources:
             tuple(self.mzml_names),
             tuple(sorted(self.conditions.items())),
             tuple(sorted(self.sample_of.items())),
+            str(self.qvalue_path) if self.qvalue_path else None,
         )
 
 
@@ -156,9 +173,11 @@ def sources(ctx) -> ProteinSources | None:
         or run_params.get(f"mzML-group-{name}")
         or demo_group(name),
     )
+    qvalue_path = protein_qvalue_file(run_dir / "results")
     return ProteinSources(
         run_dir, run_params, run_dir / "results" / "insight_cache", idxml_files, fasta_path,
-        [*idxml_files, *([fasta_path] if fasta_path else [])], mzml_names, conditions, sample_of,
+        [*idxml_files, *(p for p in (fasta_path, qvalue_path) if p)], mzml_names, conditions, sample_of,
+        qvalue_path,
     )
 
 
@@ -179,14 +198,19 @@ def _build_summary(key: tuple) -> ProteinSummary:
 # The protein table and the coverage of each protein, kept apart from the PSMs:
 # a page that shows proteins does not read millions of PSMs to do so.
 @st.cache_resource(show_spinner="Reading the proteins...", max_entries=4)
-def _load_summary(paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple, conditions: tuple, samples: tuple = ()):
+def _load_summary(
+    paths: tuple, fasta: str | None, mtimes: tuple, mzml_names: tuple, conditions: tuple, samples: tuple = (),
+    qvalues: str | None = None,
+):
     from src.common.disk_cache import cache_root, file_id, remember
 
-    key = (paths, fasta, mtimes, mzml_names, conditions, samples)
+    key = (paths, fasta, mtimes, mzml_names, conditions, samples, qvalues)
     root = cache_root(Path(paths[0]))
     files = tuple(file_id(p, root) for p in paths)
     return remember(
-        root, "protein_summary", ("protein_summary", 1, files, fasta and file_id(fasta), mzml_names, conditions, samples),
+        root, "protein_summary",
+        ("protein_summary", 3, files, fasta and file_id(fasta), mzml_names, conditions, samples,
+         qvalues and file_id(qvalues)),
         lambda: _build_summary(key),
     )
 
@@ -218,18 +242,29 @@ def protein_count(data) -> int:
 def _protein_table_args(src: ProteinSources, proteins: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """The protein table as drawn: its rows and the arguments of its cache."""
     shown = proteins.assign(not_contaminant=~proteins["contaminant"])
+    numeric = protein_numeric_filters(
+        max_replicates(src.conditions, src.sample_of) if "replicates" in proteins.columns else 0
+    )
+    if PROTEIN_Q_COLUMN in proteins.columns:
+        numeric[PROTEIN_Q_COLUMN] = {"op": "<=", "suggestions": [0.01, 0.05]}
     return shown, dict(
         name="proteins",
         cache_dir=src.cache_dir,
         source_files=src.source_files,
-        extra_key=f"menu-v1|{'per-sample' if src.sample_of else ''}|{sorted(src.conditions.items())}",
-        **protein_table_view.settings(
-            list(shown.columns),
-            protein_numeric_filters(
-                max_replicates(src.conditions, src.sample_of) if "replicates" in proteins.columns else 0
-            ),
-        ),
+        extra_key=f"menu-v2|{'per-sample' if src.sample_of else ''}|{sorted(src.conditions.items())}",
+        **_with_qvalue_column(protein_table_view.settings(list(shown.columns), numeric)),
     )
+
+
+def _with_qvalue_column(settings: dict) -> dict:
+    """The protein table's settings with the protein q-value shown like the PSMs' q-values."""
+    overrides = settings.get("column_overrides", {})
+    return settings | {"column_overrides": overrides | {PROTEIN_Q_COLUMN: {
+        **SCIENTIFIC,
+        "headerTooltip": "Protein-level q-value from target-decoy protein inference: the estimated share "
+                         "of false proteins among those up to this one. Empty for a protein the inference "
+                         "did not keep.",
+    }}}
 
 
 def protein_table(src: ProteinSources) -> None:
