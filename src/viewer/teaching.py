@@ -80,6 +80,13 @@ COMPONENTS = {
         "many 1+ ones point to contamination. Most peptides should have no missed cleavage; a large "
         "share with one or more means the digestion was incomplete."
     ),
+    "identifications_over_rt": (
+        "Per file, how many target PSMs fall into each stretch of the gradient, and their median "
+        "precursor mass error there. Files of one experiment should rise and fall together; a file "
+        "whose identifications start late, stop early or dip in the middle points to a gradient, spray "
+        "or column problem. The mass error should stay flat over the run; one that drifts means the "
+        "calibration did not hold."
+    ),
     "protein_table": (
         "Every identified protein with its peptides, PSMs, sequence coverage and the files it was found "
         "in. Contaminants (common lab proteins such as keratins and trypsin) are hidden; untick the "
