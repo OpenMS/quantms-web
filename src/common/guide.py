@@ -10,6 +10,7 @@ import streamlit as st
 
 from src.common.differential import STEPS, describe_settings, resolve_settings, run_differential
 from src.common.results_helpers import get_abundance_data, get_id_column, get_sample_group_map
+from src.viewer.troubleshooting import what_to_do
 
 # Page paths, so links survive a page being renamed in one place only.
 PAGES = {
@@ -208,7 +209,7 @@ def show_empty_run(name: str, diagnosis: dict, links: bool = True) -> None:
         )
     )
     st.markdown("**Likely causes**, most likely first:")
-    st.markdown("\n".join(f"{i}. {cause}" for i, cause in enumerate(diagnosis["causes"], 1)))
+    st.markdown("\n".join(f"{i}. {what_to_do(cause)}" for i, cause in enumerate(diagnosis["causes"], 1)))
     if links:
         cols = st.columns(3)
         with cols[0]:

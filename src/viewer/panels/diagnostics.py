@@ -1,10 +1,23 @@
 """Identification diagnostics as a Viewer component: every file's ID rate, the files
 that fall short first, with their likely causes."""
 
+import streamlit as st
+
 from src.common.id_diagnosis import diagnose_identifications
 from src.common.insight_tables import show_insight_table
 from src.viewer.panels.overview import load_overview
 from src.viewer.scope import needs_results
+from src.viewer.troubleshooting import ANCHOR, ENTRIES, PAGE, for_causes, link
+
+
+def _what_to_do(causes) -> None:
+    """Links to the troubleshooting answers of the causes the table names."""
+    found = for_causes(causes)
+    if found:
+        st.markdown("**What to do:** " + " · ".join(
+            f"[{ENTRIES[q]['question']}]({link(q)})" for q in found))
+    else:
+        st.caption(f"Fewer identifications than you expected? [Troubleshooting ›](/{PAGE}#{ANCHOR})")
 
 
 def render(ctx) -> None:
@@ -34,3 +47,4 @@ def render(ctx) -> None:
             "Likely causes": {"formatter": "textarea", "widthGrow": 7},
         },
     )
+    _what_to_do(table["Likely causes"])
