@@ -129,3 +129,79 @@ def test_coverage_box_keeps_one_height_for_every_protein():
     empty = coverage_placeholder("Pick a protein")
     height = f"height:calc(1.7em * {COVERAGE_ROWS})"
     assert all(height in box and "overflow-y:auto" in box for box in (short, long, empty))
+
+
+MZTAB = """MTD\tmzTab-version\t1.0.0
+MTD\tprotein_search_engine_score[1]\t[MS, MS:1003117, OpenMS:Target-decoy protein q-value, ]
+PRH\taccession\tdescription\tbest_search_engine_score[1]\tambiguity_members
+PRT\tP1\tone\t4.04040404040404e-03\tP1,P3
+PRT\tP2\ttwo\t0.03\tnull
+PRT\tP4\tfour\tnull\tnull
+PEH\tsequence\taccession
+PEP\tPEPTIDEK\tP9
+"""
+
+CONSENSUS = """<?xml version="1.0" encoding="UTF-8"?>
+<consensusXML version="1.7">
+  <IdentificationRun date="2026-01-01T00:00:00" search_engine="Fido" search_engine_version="">
+    <ProteinIdentification score_type="q-value" higher_score_better="false" significance_threshold="0">
+      <ProteinHit id="PH_0" accession="P1" score="0.002" sequence=""/>
+      <ProteinHit id="PH_1" accession="P2" score="0.2" sequence=""/>
+    </ProteinIdentification>
+  </IdentificationRun>
+  <consensusElementList>
+    <consensusElement id="e_1" quality="0"><centroid rt="1" mz="2" it="3"/></consensusElement>
+  </consensusElementList>
+</consensusXML>
+"""
+
+
+def test_protein_qvalues_from_mztab(tmp_path):
+    from src.common.protein_table import protein_qvalues
+
+    path = tmp_path / "openms_quant.mzTab"
+    path.write_text(MZTAB)
+    found = protein_qvalues(path)
+    assert found == {"P1": 4.04040404040404e-03, "P3": 4.04040404040404e-03, "P2": 0.03}
+    # a protein score that is not a q-value is not read as one
+    path.write_text(MZTAB.replace("Target-decoy protein q-value", "Posterior probability"))
+    assert protein_qvalues(path) == {}
+
+
+def test_protein_qvalues_from_consensusxml(tmp_path):
+    from src.common.protein_table import protein_qvalue_file, protein_qvalues
+
+    assert protein_qvalue_file(tmp_path) is None
+    path = tmp_path / "protein" / "ID_mapper_merge_epi_filter_resconf.consensusXML"
+    path.parent.mkdir()
+    path.write_text(CONSENSUS)
+    assert protein_qvalue_file(tmp_path) == path
+    assert protein_qvalues(path) == {"P1": 0.002, "P2": 0.2}
+    assert protein_qvalues(None) == {}
+
+
+def test_build_tables_adds_protein_qvalues():
+    psms = pd.DataFrame({
+        "file": ["a.mzML", "a.mzML"], "scan": [1, 2], "rt": [1.0, 2.0], "mz": [400.0, 500.0], "charge": [2, 2],
+        "peptide": ["PEPTIDEK", "SAMPLER"], "sequence": ["PEPTIDEK", "SAMPLER"], "score": [0.1, 0.2],
+        "q_value": [0.001, 0.002], "proteins": [["P1"], ["P2"]],
+    })
+    fasta = {"P1": ("one", "PEPTIDEK"), "P2": ("two", "SAMPLER")}
+    proteins = build_tables(psms, fasta, ["a.mzML"], protein_q={"P1": 0.0040404})[0].set_index("accession")
+    assert proteins.loc["P1", "protein q-value"] == 0.0040404
+    assert np.isnan(proteins.loc["P2", "protein q-value"])
+    assert "protein q-value" not in build_tables(psms, fasta, ["a.mzML"])[0].columns
+
+
+def test_protein_qvalues_keep_full_precision_at_the_cutoffs():
+    """A protein just above a suggested FDR cutoff must not pass a q <= cutoff filter."""
+    psms = pd.DataFrame({
+        "file": ["a.mzML", "a.mzML"], "scan": [1, 2], "rt": [1.0, 2.0], "mz": [400.0, 500.0], "charge": [2, 2],
+        "peptide": ["PEPTIDEK", "SAMPLER"], "sequence": ["PEPTIDEK", "SAMPLER"], "score": [0.1, 0.2],
+        "q_value": [0.001, 0.002], "proteins": [["P1"], ["P2"]],
+    })
+    fasta = {"P1": ("one", "PEPTIDEK"), "P2": ("two", "SAMPLER")}
+    proteins = build_tables(psms, fasta, ["a.mzML"], protein_q={"P1": 0.01004, "P2": 0.05004})[0]
+    q = proteins.set_index("accession")["protein q-value"]
+    assert not (q <= 0.01).any()
+    assert list(proteins.loc[proteins["protein q-value"] <= 0.05, "accession"]) == ["P1"]
