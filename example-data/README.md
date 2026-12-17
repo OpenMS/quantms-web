@@ -19,6 +19,8 @@ SDRF on PRIDE labels these the other way round.
 
 Database: `db/yeast_ups2.fasta` = UniProt reviewed S. cerevisiae (UP000002311, 6067) + 48 UPS2
 proteins (`_HUMAN`). Targets only; let the workflow add decoys.
+UniProt data are available under the [Creative Commons Attribution 4.0 International (CC BY 4.0)
+license](https://creativecommons.org/licenses/by/4.0/); see the [UniProt license page](https://www.uniprot.org/help/license).
 
 Expected result with quantms-web LFQ defaults (ProSE -> Percolator -> IDFilter 1 % PSM FDR ->
 ProteomicsLFQ 1% PSM/protein FDR, OpenMS 3.6.0): ~870–1010 PSMs/run, 511 quantified proteins;
