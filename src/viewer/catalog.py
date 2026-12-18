@@ -46,11 +46,14 @@ _COMPONENTS = [
     ("file_scans", "Scan table", MS_DATA, "file_scans"),
     ("file_spectrum", "Spectrum of the picked scan", MS_DATA, "file_spectrum"),
     ("file_peak_map", "Peak map (MS1)", MS_DATA, "file_peak_map"),
+    ("file_annotate", "Annotate a spectrum with a peptide", MS_DATA, "file_annotate"),
     ("file_psms", "PSMs of this run", IDENTIFICATION, "file_psms"),
 ]
 
 # What Single run offers (one mzML file); the rest is the experiment's Comparison
-FILE_COMPONENTS = ("file_chromatogram", "file_scans", "file_spectrum", "file_peak_map", "file_psms")
+FILE_COMPONENTS = (
+    "file_chromatogram", "file_scans", "file_spectrum", "file_peak_map", "file_annotate", "file_psms",
+)
 
 # Components that need more than every run has: the analysis each needs (src/viewer/analyses.py)
 NEEDS = {
@@ -162,6 +165,11 @@ FILE_PRESETS = [
         "name": "psms", "label": "PSMs",
         "layout": [["file_psms"]],
         "help": "The peptide-spectrum matches of this run after FDR, down to the annotated spectrum of each.",
+    },
+    {
+        "name": "annotate", "label": "Annotate",
+        "layout": [["file_scans", "file_annotate"]],
+        "help": "Pick a spectrum and type a peptide: its b and y ions are matched and marked on the spectrum.",
     },
 ]
 FILE_DEFAULT_LAYOUT = FILE_PRESETS[0]["layout"]

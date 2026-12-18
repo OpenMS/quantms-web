@@ -65,14 +65,14 @@ def read_tables(path: Path) -> dict[str, pl.DataFrame]:
         mz, intensity = spec.get_peaks()
         level, rt = spec.getMSLevel(), spec.getRT()
         precursors = spec.getPrecursors()
-        precursor = float("nan")
+        precursor, charge = float("nan"), 0
         if precursors:
             p = precursors[0]
             charge = p.getCharge()
             precursor = (p.getMZ() - 1.007276) * charge if charge else p.getMZ()
         scans.append({
             "index": index, "Scan": extract_scan_number(spec.getNativeID()) or index, "MSLevel": level,
-            "RT": rt, "PrecursorMass": precursor, "#Peaks": len(mz),
+            "RT": rt, "PrecursorMass": precursor, "PrecursorCharge": charge, "#Peaks": len(mz),
         })
         peaks_mz.append(mz)
         peaks_int.append(intensity)
@@ -98,7 +98,7 @@ def read_tables(path: Path) -> dict[str, pl.DataFrame]:
     )
     return {"scans": pl.DataFrame(scans, schema={
         "index": pl.Int64, "Scan": pl.Int64, "MSLevel": pl.Int64, "RT": pl.Float64,
-        "PrecursorMass": pl.Float64, "#Peaks": pl.Int64,
+        "PrecursorMass": pl.Float64, "PrecursorCharge": pl.Int64, "#Peaks": pl.Int64,
     }), "peaks": peaks, "ms1": ms1, "chromatogram": chromatogram}
 
 

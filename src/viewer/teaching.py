@@ -169,6 +169,12 @@ COMPONENTS = {
         "The picked spectrum as recorded, m/z against intensity, with its highest peaks labelled. "
         "Zoom in by dragging."
     ),
+    "file_annotate": (
+        "The picked MS2 spectrum annotated with a peptide you type, whether or not the search reported it: "
+        "its b and y ions (and their water and ammonia losses) are matched within the run's fragment "
+        "tolerance and marked on the spectrum, with the precursor mass error of the peptide. Use it to "
+        "check a candidate sequence, a modification site, or a spectrum the search left unidentified."
+    ),
     "file_peak_map": (
         "The MS1 peaks of the run, retention time against mass, coloured by intensity. Peptides show "
         "as short streaks; zoom in to see their isotope patterns. The picked spectrum is marked."
