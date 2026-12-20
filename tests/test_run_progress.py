@@ -424,3 +424,50 @@ def test_a_file_left_out_by_several_attempts_is_listed_once(tmp_path):
     left = failures(read_progress(tmp_path), left_out=True)
     assert [(f["tool"], f["file"]) for f in left] == [("PercolatorAdapter", "Blank.idXML")]
     assert "file 2 of 3" in left[0]["context"]  # the first attempt names it
+
+
+def test_two_inputs_of_one_name_in_one_step_are_both_listed(tmp_path):
+    progress = RunProgress(tmp_path)
+    step = progress.start_step("Tool", ["A.mzML", "A.mzML", "B.mzML"], allow_failed=True)
+    progress.file_finished(step, 0, False, returncode=1)
+    progress.file_finished(step, 1, False, returncode=2)
+    progress.file_finished(step, 2, True)
+    progress.end_step(step)
+    left = failures(read_progress(tmp_path), left_out=True)
+    assert [f["returncode"] for f in left] == [1, 2]
+
+
+def test_a_recovery_without_a_note_still_counts(tmp_path):
+    progress = RunProgress(tmp_path)
+    step = progress.start_step("Tool", ["A.mzML", "B.mzML"], allow_failed=True)
+    progress.file_finished(step, 0, True)
+    progress.file_finished(step, 1, False, returncode=1)
+    progress.end_step(step)
+    assert progress.recover("Tool", "B.mzML", "") == 1
+    assert failures(read_progress(tmp_path), left_out=True) == []
+
+
+def _failed_on_path(progress, path, returncode):
+    io = [{"inputs": [path], "outputs": [path + ".out"]}]
+    step = progress.start_step(
+        "Tool", [path.rsplit("/", 1)[-1]], allow_failed=True,
+        provenance={"kind": "topp", "program": "Tool", "io": io},
+    )
+    progress.file_finished(step, 0, False, returncode=returncode)
+    progress.end_step(step)
+
+
+def test_inputs_of_one_name_in_two_steps_are_both_listed(tmp_path):
+    progress = RunProgress(tmp_path)
+    _failed_on_path(progress, "/one/A.mzML", 1)
+    _failed_on_path(progress, "/two/A.mzML", 2)
+    left = failures(read_progress(tmp_path), left_out=True)
+    assert [f["returncode"] for f in left] == [1, 2]
+
+
+def test_a_retry_of_the_same_input_is_listed_once(tmp_path):
+    progress = RunProgress(tmp_path)
+    _failed_on_path(progress, "/one/A.mzML", 1)
+    _failed_on_path(progress, "/one/A.mzML", 2)
+    left = failures(read_progress(tmp_path), left_out=True)
+    assert [f["returncode"] for f in left] == [1]

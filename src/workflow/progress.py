@@ -343,6 +343,19 @@ def key_message(output: List[str]) -> str:
     return short[:300]
 
 
+def _input_identity(step: dict, i: int, entry: dict):
+    """What tells one input of a step from another across steps: the files
+    the command read (those every command shares left out), as the step's
+    provenance records them, else the file's name."""
+    io = (step.get("provenance") or {}).get("io") or []
+    if i < len(io):
+        shared = set(io[i].get("shared") or [])
+        own = [str(f) for f in io[i].get("inputs") or [] if f not in shared]
+        if own:
+            return tuple(own)
+    return entry["name"]
+
+
 def failures(state: Optional[dict], left_out: Optional[bool] = None) -> List[dict]:
     """Every failed file: {"context", "message", "returncode", "output",
     "tool", "file"}.
@@ -350,21 +363,25 @@ def failures(state: Optional[dict], left_out: Optional[bool] = None) -> List[dic
     ``left_out=True`` gives only the files of steps the run went on without
     (``allow_failed``), ``False`` only the others, ``None`` all of them. A
     failure a later step made good (``RunProgress.recover``) is not one, and a
-    file left out by several attempts of one tool is listed once, by the first.
+    file left out by several attempts of one tool is listed once, by the first
+    (one file: the same input paths where the step records them, else the
+    same name).
     """
     found = []
-    listed = set()
+    listed = set()  # (tool, file) left out by an earlier step
     for step in (state or {}).get("steps", []):
         if left_out is not None and bool(step.get("allow_failed")) != left_out:
             continue
+        here = set()
         for i, entry in enumerate(step["files"]):
-            if entry["status"] != FAILED or entry.get("recovered"):
+            if entry["status"] != FAILED or "recovered" in entry:
                 continue
             if step.get("allow_failed"):
-                key = (step["tool"], entry["name"])
+                # Within one step two inputs may share a name: keep both.
+                key = (step["tool"], _input_identity(step, i, entry))
                 if key in listed:
                     continue
-                listed.add(key)
+                here.add(key)
             output = entry.get("output", [])
             found.append(
                 {
@@ -376,6 +393,7 @@ def failures(state: Optional[dict], left_out: Optional[bool] = None) -> List[dic
                     "file": entry["name"],
                 }
             )
+        listed |= here
     return found
 
 
