@@ -1240,6 +1240,11 @@ class WorkflowTest(WorkflowManager):
         model_dir = Path(self.results_dir, "percolator_model")
         model_dir.mkdir(parents=True, exist_ok=True)
         weights = str(model_dir / "other_files.weights.tsv")
+        # Results are written apart and moved into place only once they are
+        # known to be good: the viewers read every idXML in the results folder.
+        staging = model_dir / "staged"
+        staging.mkdir(exist_ok=True)
+        staged = {i: str(staging / Path(percolator_out[i]).name) for i in failed}
         names = ", ".join(Path(percolator_in[i]).name for i in failed)
         self.logger.log(
             f"🔁 Percolator could not learn from {names} on its own; "
@@ -1256,13 +1261,14 @@ class WorkflowTest(WorkflowManager):
         )
         if not trained or not Path(weights).is_file():
             self.logger.log("⚠️ No model of the other files; the files stay left out")
+            self._publish_rescored(percolator_out, staged, set(failed))
             return set(failed)
         pins = [str(model_dir / f"{Path(percolator_in[i]).stem}.pin.tsv") for i in failed]
         rescued = self.executor.run_topp(
             "PercolatorAdapter",
             {
                 "in": [percolator_in[i] for i in failed],
-                "out": [percolator_out[i] for i in failed],
+                "out": [staged[i] for i in failed],
                 "out_pin": pins,
             },
             {"decoy_pattern": decoy_string, "init_weights": weights, "static": True, "override": True},
@@ -1270,6 +1276,7 @@ class WorkflowTest(WorkflowManager):
         )
         if not rescued:
             self.logger.log("⚠️ The model of the other files did not apply; the files stay left out")
+            self._publish_rescored(percolator_out, staged, set(failed))
             return set(failed)
         still = {failed[i] for i in (self.executor.failed or [])}
         # Percolator reads -init_weights by position. A file whose charges span
@@ -1294,7 +1301,7 @@ class WorkflowTest(WorkflowManager):
                 "PercolatorAdapter",
                 {
                     "in": [percolator_in[i] for i, _ in realign],
-                    "out": [percolator_out[i] for i, _ in realign],
+                    "out": [staged[i] for i, _ in realign],
                     "init_weights": [w for _, w in realign],
                 },
                 {"decoy_pattern": decoy_string, "static": True, "override": True},
@@ -1302,10 +1309,32 @@ class WorkflowTest(WorkflowManager):
             )
             failed_again = set(self.executor.failed or []) if again else set(range(len(realign)))
             still |= {realign[j][0] for j in failed_again}
+        still |= self._publish_rescored(percolator_out, staged, still)
         done = [Path(percolator_in[i]).name for i in failed if i not in still]
         if done:
             self.logger.log(f"✅ Rescored with the model of the other files: {', '.join(done)}")
         return still
+
+    @staticmethod
+    def _publish_rescored(percolator_out: list, staged: dict, rejected: set) -> set:
+        """Move the staged results of accepted files into place, drop the others.
+
+        A rejected file has no result in the results folder afterwards, not even
+        one left by an earlier pass. Returns the files whose staged result is
+        missing, which are left out too.
+        """
+        missing = set()
+        for i, path in staged.items():
+            final = Path(percolator_out[i])
+            if i in rejected or not Path(path).is_file():
+                if i not in rejected:
+                    missing.add(i)
+                Path(path).unlink(missing_ok=True)
+                final.unlink(missing_ok=True)
+                continue
+            final.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(path, final)
+        return missing
 
     def add_prediction_features(self, search_results: list, in_mzML: list, search_instance: str):
         """Annotate the search results with AlphaPeptDeep features when the option is on.

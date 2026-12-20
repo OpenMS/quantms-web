@@ -30,12 +30,15 @@ def feature_names(charges):
 
 
 class FakeExecutor:
-    def __init__(self, percolator_fails, static_fails=(), training_fails=False, file_charges=None):
+    def __init__(
+        self, percolator_fails, static_fails=(), training_fails=False, file_charges=None, again_fails=()
+    ):
         self.percolator_fails = percolator_fails
         self.static_fails = set(static_fails)  # file names the model of the others fails on
         self.training_fails = training_fails
         self.training_charges = (2, 4)
         self.file_charges = file_charges or {}  # file name -> (lowest, highest) charge
+        self.again_fails = set(again_fails)  # file names the reapplied model fails on
         self.failed = []
         self.calls = []
 
@@ -57,15 +60,25 @@ class FakeExecutor:
                 "# weights\n" + "\t".join(names + ["m0"]) + "\n" + raw + "\n" + raw + "\n"
             )
             return True
-        if params.get("static"):  # apply it to the failed files
-            for f, pin in zip(io["in"], io.get("out_pin", [])):
+        if params.get("static") and "out_pin" in io:  # apply it to the failed files
+            for f, pin in zip(io["in"], io["out_pin"]):
                 charges = self.file_charges.get(Path(f).name, self.training_charges)
                 header = ["SpecId", "Label", "ScanNr", "ExpMass", "CalcMass"] + feature_names(charges)
                 Path(pin).write_text("\t".join(header + ["Peptide", "Proteins"]) + "\n")
             self.failed = [i for i, f in enumerate(io["in"]) if Path(f).name in self.static_fails]
-            return allow_failed and len(self.failed) < len(io["in"])
-        self.failed = list(self.percolator_fails)
+        elif params.get("static"):  # applied again with the weights aligned by name
+            self.failed = [i for i, f in enumerate(io["in"]) if Path(f).name in self.again_fails]
+        else:
+            self.failed = list(self.percolator_fails)
+        self._write_outputs(io["out"])
         return allow_failed and len(self.failed) < len(io["in"])
+
+    def _write_outputs(self, outputs):
+        """Write each command's result, as PercolatorAdapter would; a failed one too
+        (a tool that dies late may leave its output behind)."""
+        for out in outputs:
+            Path(out).parent.mkdir(parents=True, exist_ok=True)
+            Path(out).write_text("<IdXML/>\n")
 
     def keep_succeeded(self, values):
         return [v for i, v in enumerate(values) if i not in set(self.failed)]
@@ -124,6 +137,7 @@ def test_a_file_percolator_cannot_learn_from_gets_the_model_of_the_others(tmp_pa
     # ... applied without training to the file that failed, into its own result
     assert [Path(f).name for f in applied[1]["in"]] == ["Blank_prose.idXML"]
     assert [Path(f).name for f in applied[1]["out"]] == ["Blank_per.idXML"]
+    assert "percolator_results" not in applied[1]["out"][0]  # staged, moved once accepted
     assert applied[3]["init_weights"] == weights
     assert applied[3]["static"] is True
     assert applied[3]["override"] is True  # keep the model on a file with few confident matches
@@ -209,3 +223,48 @@ def test_a_file_with_a_charge_the_model_never_saw_is_left_out(tmp_path, monkeypa
     assert len(_percolator_calls(wf)) == 3  # not applied again
     lfq = _inputs(wf, "ProteomicsLFQ")
     assert [Path(f).name for f in lfq["in"][0]] == ["A_1.mzML", "B_1.mzML"]
+
+
+def _published(tmp_path):
+    return sorted(p.name for p in (tmp_path / "results" / "percolator_results").glob("*.idXML"))
+
+
+def test_accepted_results_are_moved_into_the_results_folder(tmp_path, monkeypatch):
+    wf, _ = _workflow(tmp_path, monkeypatch, percolator_fails=[1])
+    wf.execution()
+    assert _published(tmp_path) == ["A_1_per.idXML", "B_1_per.idXML", "Blank_per.idXML"]
+    assert not list((tmp_path / "results" / "percolator_model" / "staged").glob("*"))
+
+
+def test_a_rejected_file_leaves_no_result_behind(tmp_path, monkeypatch):
+    """The viewers read every idXML of the results folder, not the lists the next steps get."""
+    wf, _ = _workflow(
+        tmp_path, monkeypatch, percolator_fails=[1], file_charges={"Blank_prose.idXML": (2, 5)}
+    )
+    wf.execution()
+    assert _published(tmp_path) == ["A_1_per.idXML", "B_1_per.idXML"]
+    assert not list((tmp_path / "results" / "percolator_model" / "staged").glob("*"))
+
+
+def test_a_file_the_reapplied_model_fails_on_leaves_no_result_behind(tmp_path, monkeypatch):
+    wf, _ = _workflow(
+        tmp_path, monkeypatch, percolator_fails=[1],
+        file_charges={"Blank_prose.idXML": (2, 3)}, again_fails=["Blank_prose.idXML"],
+    )
+    wf.execution()
+    assert len(_percolator_calls(wf)) == 4  # applied, then applied again by name
+    assert _published(tmp_path) == ["A_1_per.idXML", "B_1_per.idXML"]
+    lfq = _inputs(wf, "ProteomicsLFQ")
+    assert [Path(f).name for f in lfq["in"][0]] == ["A_1.mzML", "B_1.mzML"]
+
+
+def test_a_file_the_model_fails_on_leaves_no_result_behind(tmp_path, monkeypatch):
+    wf, _ = _workflow(tmp_path, monkeypatch, percolator_fails=[1], static_fails=["Blank_prose.idXML"])
+    wf.execution()
+    assert _published(tmp_path) == ["A_1_per.idXML", "B_1_per.idXML"]
+
+
+def test_no_result_left_behind_when_the_training_fails(tmp_path, monkeypatch):
+    wf, _ = _workflow(tmp_path, monkeypatch, percolator_fails=[1], training_fails=True)
+    wf.execution()
+    assert _published(tmp_path) == ["A_1_per.idXML", "B_1_per.idXML"]
