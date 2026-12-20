@@ -126,7 +126,9 @@ PERCOLATOR_INFO = """
 **Telling right from wrong matches.** Percolator learns, from many features of each
 match (ProSE's score, mass errors, matched ions, peptide length, ...), what distinguishes real matches from the
 decoy ones, and re-scores every match. This typically identifies 20 to 50 % more peptides
-at the same error rate. The defaults suit every experiment.
+at the same error rate. The defaults suit every experiment. A file too short or sparse to
+learn from on its own (roughly fewer than 100 decoy matches) is scored with the model of the
+other files instead, and keeps its own error rate.
 """
 
 FDR_INFO = """
@@ -748,7 +750,8 @@ class WorkflowTest(WorkflowManager):
                     "post_processing_tdc": True,
                 },
                 include_parameters=percolator_include,
-                flag_parameters=["post_processing_tdc"],
+                # "static" is set by rescore_with_other_files()
+                flag_parameters=["post_processing_tdc", "static"],
                 exclude_parameters=["out_type"],
             )
             self.render_prediction_features_widget()
@@ -1208,6 +1211,65 @@ class WorkflowTest(WorkflowManager):
                 ),
             )
 
+    def rescore_with_other_files(
+        self, percolator_in: list, percolator_out: list, failed: list, decoy_string: str
+    ) -> set:
+        """Rescore the files Percolator could not learn from with the model of the others.
+
+        Percolator needs enough matches, decoys among them, to learn a model; a
+        short or sparse run has too few and PercolatorAdapter fails on it. Rather
+        than leave such a file out, one model is learned on the files that were
+        rescored (``-weights``) and applied to each failed file without training
+        (``-init_weights`` with ``-static``). Every file keeps its own q-values:
+        the model only scores its matches, the FDR is still counted in that file.
+
+        Both options run the Percolator executable, which the image ships. A file
+        that fails again is left out as before.
+
+        Returns the indices (into ``percolator_in``) of the files still left out.
+        """
+        failed = sorted(set(failed))
+        others = [f for i, f in enumerate(percolator_in) if i not in failed]
+        if not failed or not others:
+            return set(failed)
+        model_dir = Path(self.results_dir, "percolator_model")
+        model_dir.mkdir(parents=True, exist_ok=True)
+        weights = str(model_dir / "other_files.weights.tsv")
+        names = ", ".join(Path(percolator_in[i]).name for i in failed)
+        self.logger.log(
+            f"🔁 Percolator could not learn from {names} on its own; "
+            f"rescoring with the model of the other {len(others)} file(s)"
+        )
+        trained = self.executor.run_topp(
+            "PercolatorAdapter",
+            {
+                "in": [others],
+                "out": [str(model_dir / "other_files.idXML")],
+                "weights": [weights],
+            },
+            {"decoy_pattern": decoy_string},
+        )
+        if not trained or not Path(weights).is_file():
+            self.logger.log("⚠️ No model of the other files; the files stay left out")
+            return set(failed)
+        rescued = self.executor.run_topp(
+            "PercolatorAdapter",
+            {
+                "in": [percolator_in[i] for i in failed],
+                "out": [percolator_out[i] for i in failed],
+            },
+            {"decoy_pattern": decoy_string, "init_weights": weights, "static": True},
+            allow_failed=True,
+        )
+        if not rescued:
+            self.logger.log("⚠️ The model of the other files did not apply; the files stay left out")
+            return set(failed)
+        still = {failed[i] for i in (self.executor.failed or [])}
+        done = [Path(percolator_in[i]).name for i in failed if i not in still]
+        if done:
+            self.logger.log(f"✅ Rescored with the model of the other files: {', '.join(done)}")
+        return still
+
     def add_prediction_features(self, search_results: list, in_mzML: list, search_instance: str):
         """Annotate the search results with AlphaPeptDeep features when the option is on.
 
@@ -1588,7 +1650,15 @@ class WorkflowTest(WorkflowManager):
                     self.logger.log("Workflow stopped due to error")
                     return False
                 if self.executor.failed:
-                    keep = self.executor.keep_succeeded
+                    # Try the files Percolator could not learn from with the
+                    # model of the other files before leaving them out.
+                    left_out = self.rescore_with_other_files(
+                        percolator_in, percolator_results, self.executor.failed, decoy_string
+                    )
+
+                    def keep(values):
+                        return [v for i, v in enumerate(values) if i not in left_out]
+
                     selected_inputs = keep(selected_inputs)
                     in_mzML = keep(in_mzML)
                     search_results = keep(search_results)
