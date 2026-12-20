@@ -3,7 +3,9 @@
 execution() runs PercolatorAdapter with allow_failed=True. When it fails on a
 file (a blank, a run with too few matches to learn from), a model is learned on
 the files that were rescored (-weights) and applied to the failed file
-(-init_weights, -static). A file that fails that too is dropped from every list
+(-init_weights, -static, -override), with the weights put in that file's own
+feature columns when its charge range differs. A file that fails that too, or
+whose features the model cannot be mapped onto, is dropped from every list
 the next steps take, so IDFilter and ProteomicsLFQ get only the files that were
 rescored. The tools are faked; the run stops at ProteomicsLFQ, whose inputs are
 what the test checks.
@@ -16,11 +18,24 @@ import pandas as pd
 # Imported inside the test, as in test_search_batches.py.
 
 
+FEATURES = ["mass", "peplen", "{charges}", "enzN", "enzC", "enzInt", "dm", "absdm", "score"]
+
+
+def feature_names(charges):
+    lo, hi = charges
+    names = []
+    for f in FEATURES:
+        names += [f"charge{c}" for c in range(lo, hi + 1)] if f == "{charges}" else [f]
+    return names
+
+
 class FakeExecutor:
-    def __init__(self, percolator_fails, static_fails=(), training_fails=False):
+    def __init__(self, percolator_fails, static_fails=(), training_fails=False, file_charges=None):
         self.percolator_fails = percolator_fails
         self.static_fails = set(static_fails)  # file names the model of the others fails on
         self.training_fails = training_fails
+        self.training_charges = (2, 4)
+        self.file_charges = file_charges or {}  # file name -> (lowest, highest) charge
         self.failed = []
         self.calls = []
 
@@ -36,9 +51,17 @@ class FakeExecutor:
         if "weights" in io:  # learn the model of the other files
             if self.training_fails:
                 return False
-            Path(io["weights"][0]).write_text("weights")
+            names = feature_names(self.training_charges)
+            raw = "\t".join(str(0.1 * (k + 1)) for k in range(len(names) + 1))
+            Path(io["weights"][0]).write_text(
+                "# weights\n" + "\t".join(names + ["m0"]) + "\n" + raw + "\n" + raw + "\n"
+            )
             return True
         if params.get("static"):  # apply it to the failed files
+            for f, pin in zip(io["in"], io.get("out_pin", [])):
+                charges = self.file_charges.get(Path(f).name, self.training_charges)
+                header = ["SpecId", "Label", "ScanNr", "ExpMass", "CalcMass"] + feature_names(charges)
+                Path(pin).write_text("\t".join(header + ["Peptide", "Proteins"]) + "\n")
             self.failed = [i for i, f in enumerate(io["in"]) if Path(f).name in self.static_fails]
             return allow_failed and len(self.failed) < len(io["in"])
         self.failed = list(self.percolator_fails)
@@ -103,7 +126,9 @@ def test_a_file_percolator_cannot_learn_from_gets_the_model_of_the_others(tmp_pa
     assert [Path(f).name for f in applied[1]["out"]] == ["Blank_per.idXML"]
     assert applied[3]["init_weights"] == weights
     assert applied[3]["static"] is True
+    assert applied[3]["override"] is True  # keep the model on a file with few confident matches
     assert applied[3]["decoy_pattern"] == "DECOY_"
+    assert len(_percolator_calls(wf)) == 3  # same features: no second application
 
     # So no file is left out
     lfq = _inputs(wf, "ProteomicsLFQ")
@@ -111,9 +136,9 @@ def test_a_file_percolator_cannot_learn_from_gets_the_model_of_the_others(tmp_pa
 
 
 def test_static_is_passed_as_a_flag():
-    """-static takes no value: the PercolatorAdapter widget declares it a flag."""
+    """-static and -override take no value: the PercolatorAdapter widget declares them flags."""
     source = Path("src/WorkflowTest.py").read_text(encoding="utf-8")
-    assert 'flag_parameters=["post_processing_tdc", "static"]' in source
+    assert 'flag_parameters=["post_processing_tdc", "static", "override"]' in source
 
 
 def test_no_model_when_the_training_fails(tmp_path, monkeypatch):
@@ -153,3 +178,34 @@ def test_run_stops_when_percolator_fails_on_every_file(tmp_path, monkeypatch):
     assert wf.execution() is False
     assert len(_percolator_calls(wf)) == 1  # no other file to learn a model from
     assert not any(c[0] == "IDFilter" for c in wf.executor.calls)
+
+
+def test_a_file_with_other_charges_gets_the_weights_by_name(tmp_path, monkeypatch):
+    """The blank's matches have charges 2 to 3, the model was learned on 2 to 4."""
+    from src import percolator_weights
+
+    wf, names = _workflow(
+        tmp_path, monkeypatch, percolator_fails=[1], file_charges={"Blank_prose.idXML": (2, 3)}
+    )
+    wf.execution()
+    _, training, applied, again = _percolator_calls(wf)
+    assert [Path(f).name for f in again[1]["in"]] == ["Blank_prose.idXML"]
+    assert [Path(f).name for f in again[1]["out"]] == ["Blank_per.idXML"]
+    assert again[3]["static"] is True and again[3]["override"] is True
+    model_names, model_raw = percolator_weights.read_weights(training[1]["weights"][0])
+    blank_names, blank_raw = percolator_weights.read_weights(again[1]["init_weights"][0])
+    assert blank_names == feature_names((2, 3))
+    model = dict(zip(model_names + ["m0"], model_raw))
+    assert blank_raw == [model[n] for n in blank_names + ["m0"]]  # each weight under its own name
+    lfq = _inputs(wf, "ProteomicsLFQ")
+    assert [Path(f).name for f in lfq["in"][0]] == names
+
+
+def test_a_file_with_a_charge_the_model_never_saw_is_left_out(tmp_path, monkeypatch):
+    wf, _ = _workflow(
+        tmp_path, monkeypatch, percolator_fails=[1], file_charges={"Blank_prose.idXML": (2, 5)}
+    )
+    wf.execution()
+    assert len(_percolator_calls(wf)) == 3  # not applied again
+    lfq = _inputs(wf, "ProteomicsLFQ")
+    assert [Path(f).name for f in lfq["in"][0]] == ["A_1.mzML", "B_1.mzML"]

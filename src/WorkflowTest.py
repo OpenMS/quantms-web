@@ -24,6 +24,7 @@ from src.common.lfq_design import groups_from_design, initial_groups, is_fractio
 from src.common.qpx_export import app_version, export_run
 from src.workflow.ExperimentalDesign import design_path, load_design, save_design, to_openms_design
 from src.common import instrument
+from src import percolator_weights
 
 # Accession prefixes that mark decoy entries in a FASTA database.
 DECOY_PREFIXES = ("DECOY_", "decoy_", "rev_", "REV_", "XXX_", "reversed_")
@@ -750,8 +751,8 @@ class WorkflowTest(WorkflowManager):
                     "post_processing_tdc": True,
                 },
                 include_parameters=percolator_include,
-                # "static" is set by rescore_with_other_files()
-                flag_parameters=["post_processing_tdc", "static"],
+                # "static" and "override" are set by rescore_with_other_files()
+                flag_parameters=["post_processing_tdc", "static", "override"],
                 exclude_parameters=["out_type"],
             )
             self.render_prediction_features_widget()
@@ -1220,7 +1221,11 @@ class WorkflowTest(WorkflowManager):
         short or sparse run has too few and PercolatorAdapter fails on it. Rather
         than leave such a file out, one model is learned on the files that were
         rescored (``-weights``) and applied to each failed file without training
-        (``-init_weights`` with ``-static``). Every file keeps its own q-values:
+        (``-init_weights`` with ``-static``). The weights are matched to each
+        file's features by name (``percolator_weights``), since a file's charge
+        columns follow its own charge range. ``-override`` keeps the model: on a
+        file with few confident matches Percolator would otherwise replace it by
+        its single best feature. Every file keeps its own q-values:
         the model only scores its matches, the FDR is still counted in that file.
 
         Both options run the Percolator executable, which the image ships. A file
@@ -1252,19 +1257,51 @@ class WorkflowTest(WorkflowManager):
         if not trained or not Path(weights).is_file():
             self.logger.log("⚠️ No model of the other files; the files stay left out")
             return set(failed)
+        pins = [str(model_dir / f"{Path(percolator_in[i]).stem}.pin.tsv") for i in failed]
         rescued = self.executor.run_topp(
             "PercolatorAdapter",
             {
                 "in": [percolator_in[i] for i in failed],
                 "out": [percolator_out[i] for i in failed],
+                "out_pin": pins,
             },
-            {"decoy_pattern": decoy_string, "init_weights": weights, "static": True},
+            {"decoy_pattern": decoy_string, "init_weights": weights, "static": True, "override": True},
             allow_failed=True,
         )
         if not rescued:
             self.logger.log("⚠️ The model of the other files did not apply; the files stay left out")
             return set(failed)
         still = {failed[i] for i in (self.executor.failed or [])}
+        # Percolator reads -init_weights by position. A file whose charges span
+        # another range has other charge columns, so the model is applied again
+        # with its weights put in that file's columns by name.
+        realign = []
+        for k, i in enumerate(failed):
+            if i in still:
+                continue
+            aligned = str(model_dir / f"{Path(percolator_in[i]).stem}.weights.tsv")
+            try:
+                if percolator_weights.weights_for(weights, pins[k], aligned):
+                    realign.append((i, aligned))
+            except (OSError, ValueError) as error:
+                self.logger.log(
+                    f"⚠️ The model of the other files does not fit {Path(percolator_in[i]).name} ({error}); "
+                    "the file stays left out"
+                )
+                still.add(i)
+        if realign:
+            again = self.executor.run_topp(
+                "PercolatorAdapter",
+                {
+                    "in": [percolator_in[i] for i, _ in realign],
+                    "out": [percolator_out[i] for i, _ in realign],
+                    "init_weights": [w for _, w in realign],
+                },
+                {"decoy_pattern": decoy_string, "static": True, "override": True},
+                allow_failed=True,
+            )
+            failed_again = set(self.executor.failed or []) if again else set(range(len(realign)))
+            still |= {realign[j][0] for j in failed_again}
         done = [Path(percolator_in[i]).name for i in failed if i not in still]
         if done:
             self.logger.log(f"✅ Rescored with the model of the other files: {', '.join(done)}")
