@@ -25,9 +25,15 @@ from src.common.qpx_export import app_version, export_run
 from src.workflow.ExperimentalDesign import design_path, load_design, save_design, to_openms_design
 from src.common import instrument
 from src import percolator_weights
+from src.workflow.progress import DONE, FAILED
 
 # Accession prefixes that mark decoy entries in a FASTA database.
 DECOY_PREFIXES = ("DECOY_", "decoy_", "rev_", "REV_", "XXX_", "reversed_")
+
+# PercolatorAdapter's switches; "static" and "override" apply the model of the
+# other files to a file Percolator cannot learn from (rescore_with_other_files)
+PERCOLATOR_FLAGS = ["post_processing_tdc", "static", "override"]
+RESCUE_NOTE = "rescored with the model of the other files"
 
 
 @st.cache_data(show_spinner=False)
@@ -752,7 +758,7 @@ class WorkflowTest(WorkflowManager):
                 },
                 include_parameters=percolator_include,
                 # "static" and "override" are set by rescore_with_other_files()
-                flag_parameters=["post_processing_tdc", "static", "override"],
+                flag_parameters=PERCOLATOR_FLAGS,
                 exclude_parameters=["out_type"],
             )
             self.render_prediction_features_widget()
@@ -1233,6 +1239,14 @@ class WorkflowTest(WorkflowManager):
 
         Returns the indices (into ``percolator_in``) of the files still left out.
         """
+        first = self._progress_steps()
+        still = self._rescore_with_other_files(percolator_in, percolator_out, failed, decoy_string)
+        self._settle_progress(first, sorted(set(failed)), still)
+        return still
+
+    def _rescore_with_other_files(
+        self, percolator_in: list, percolator_out: list, failed: list, decoy_string: str
+    ) -> set:
         failed = sorted(set(failed))
         others = [f for i, f in enumerate(percolator_in) if i not in failed]
         if not failed or not others:
@@ -1246,6 +1260,9 @@ class WorkflowTest(WorkflowManager):
         staging.mkdir(exist_ok=True)
         staged = {i: str(staging / Path(percolator_out[i]).name) for i in failed}
         names = ", ".join(Path(percolator_in[i]).name for i in failed)
+        # -static and -override are switches without a value: params.json
+        # must list them as flags, also when it was written by an older version
+        self._ensure_flags("PercolatorAdapter", PERCOLATOR_FLAGS)
         self.logger.log(
             f"🔁 Percolator could not learn from {names} on its own; "
             f"rescoring with the model of the other {len(others)} file(s)"
@@ -1312,11 +1329,78 @@ class WorkflowTest(WorkflowManager):
         still |= self._publish_rescored(percolator_out, staged, still)
         done = [Path(percolator_in[i]).name for i in failed if i not in still]
         if done:
-            self.logger.log(f"✅ Rescored with the model of the other files: {', '.join(done)}")
+            self.logger.log(
+                f"✅ Rescored with the model of the other files, so the run goes on with them after all: "
+                f"{', '.join(done)}"
+            )
         return still
 
-    @staticmethod
-    def _publish_rescored(percolator_out: list, staged: dict, rejected: set) -> set:
+    def _ensure_flags(self, tool: str, names: list) -> None:
+        """Make params.json list ``names`` as flags of ``tool``.
+
+        run_topp() passes a parameter as a bare switch only when the stored
+        ``_flag_params`` of the tool name it; input_TOPP() stores them when the
+        Configure page is drawn, which a run started from an older params.json
+        has not done.
+        """
+        manager = getattr(self.executor, "parameter_manager", None) or getattr(self, "parameter_manager", None)
+        if manager is None:
+            return
+        try:
+            stored = manager.read_parameters_strict()
+            flags = stored.setdefault("_flag_params", {})
+            known = list(flags.get(tool) or [])
+            missing = [n for n in names if n not in known]
+            if missing:
+                flags[tool] = known + missing
+                manager.write_parameters(stored)
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            self.logger.log(f"⚠️ Could not store the flags of {tool}: {error}")
+
+    def _progress_steps(self):
+        """The number of tool calls recorded so far, None without a record."""
+        progress = getattr(self.executor, "progress", None)
+        if progress is None:
+            return None
+        return progress._update(lambda state: len(state.get("steps", [])))
+
+    def _settle_progress(self, first, failed: list, still: set) -> None:
+        """Record in the run progress which files the rescue brought back.
+
+        The per-file Percolator call lists every file it failed on as left out.
+        A file rescored with the model of the other files is in the run after
+        all, so its entry is marked done (with a note); a file that failed
+        every attempt stays listed once, by that call, not again by the
+        rescue's calls.
+        """
+        progress = getattr(self.executor, "progress", None)
+        if progress is None or first is None or not failed:
+            return
+
+        def change(state):
+            steps = state.get("steps", [])
+            for step in steps[first:]:
+                if step.get("tool") == "PercolatorAdapter":
+                    step.pop("allow_failed", None)
+            per_file = next(
+                (
+                    k
+                    for k in range(min(first, len(steps)) - 1, -1, -1)
+                    if steps[k].get("tool") == "PercolatorAdapter" and steps[k].get("allow_failed")
+                ),
+                None,
+            )
+            if per_file is None:
+                return
+            files = steps[per_file]["files"]
+            for i in failed:
+                if i not in still and i < len(files) and files[i].get("status") == FAILED:
+                    files[i]["status"] = DONE
+                    files[i]["recovered"] = RESCUE_NOTE
+
+        progress._update(change)
+
+    def _publish_rescored(self, percolator_out: list, staged: dict, rejected: set) -> set:
         """Move the staged results of accepted files into place, drop the others.
 
         A rejected file has no result in the results folder afterwards, not even
@@ -1334,6 +1418,11 @@ class WorkflowTest(WorkflowManager):
                 continue
             final.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(path, final)
+            progress = getattr(self.executor, "progress", None)
+            if progress is not None:
+                # The processing report follows the result back to the call
+                # that wrote it under its staged name
+                progress.record_alias(str(final), str(path), RESCUE_NOTE)
         return missing
 
     def add_prediction_features(self, search_results: list, in_mzML: list, search_instance: str):

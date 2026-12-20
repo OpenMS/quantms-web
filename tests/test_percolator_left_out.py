@@ -29,10 +29,28 @@ def feature_names(charges):
     return names
 
 
+class FakeParameters:
+    """params.json as ParameterManager reads and writes it back."""
+
+    def __init__(self, stored):
+        self.stored = stored
+
+    def read_parameters_strict(self):
+        import copy
+
+        return copy.deepcopy(self.stored)
+
+    def write_parameters(self, params):
+        self.stored = params
+
+
 class FakeExecutor:
     def __init__(
-        self, percolator_fails, static_fails=(), training_fails=False, file_charges=None, again_fails=()
+        self, percolator_fails, static_fails=(), training_fails=False, file_charges=None, again_fails=(),
+        progress=None, flags=("post_processing_tdc",),
     ):
+        self.progress = progress  # a real RunProgress, or None
+        self.parameter_manager = FakeParameters({"_flag_params": {"PercolatorAdapter": list(flags)}})
         self.percolator_fails = percolator_fails
         self.static_fails = set(static_fails)  # file names the model of the others fails on
         self.training_fails = training_fails
@@ -47,8 +65,22 @@ class FakeExecutor:
 
     def run_topp(self, tool, io, params=None, tool_instance_name=None, allow_failed=False):
         params = params or {}
-        self.calls.append((tool, io, allow_failed, params))
+        # What run_topp() passes as a bare switch: a flag params.json lists
+        stored = self.parameter_manager.stored.get("_flag_params", {}).get(tool, [])
+        self.calls.append((tool, io, allow_failed, params, [k for k in params if k in stored]))
         self.failed = []
+        ok = self._run(tool, io, params, allow_failed)
+        if self.progress is not None:
+            inputs = io.get("in") or [""]
+            labels = [Path(f).name if isinstance(f, str) else f"{len(f)} files" for f in inputs]
+            step = self.progress.start_step(tool, labels, allow_failed=allow_failed)
+            failed = set(self.failed) if ok or allow_failed else set(range(len(labels)))
+            for i in range(len(labels)):
+                self.progress.file_finished(step, i, ok=i not in failed, returncode=1 if i in failed else 0)
+            self.progress.end_step(step)
+        return ok
+
+    def _run(self, tool, io, params, allow_failed):
         if tool != "PercolatorAdapter":
             return tool != "ProteomicsLFQ"  # stop the run there
         if "weights" in io:  # learn the model of the other files
@@ -118,7 +150,7 @@ def _workflow(tmp_path, monkeypatch, percolator_fails, **fake):
 
 
 def _inputs(wf, tool):
-    return next(io for t, io, _, _ in wf.executor.calls if t == tool)
+    return next(c[1] for c in wf.executor.calls if c[0] == tool)
 
 
 def _percolator_calls(wf):
@@ -151,8 +183,25 @@ def test_a_file_percolator_cannot_learn_from_gets_the_model_of_the_others(tmp_pa
 
 def test_static_is_passed_as_a_flag():
     """-static and -override take no value: the PercolatorAdapter widget declares them flags."""
+    from src.WorkflowTest import PERCOLATOR_FLAGS
+
     source = Path("src/WorkflowTest.py").read_text(encoding="utf-8")
-    assert 'flag_parameters=["post_processing_tdc", "static", "override"]' in source
+    assert "flag_parameters=PERCOLATOR_FLAGS" in source
+    assert {"post_processing_tdc", "static", "override"} <= set(PERCOLATOR_FLAGS)
+
+
+def test_flags_are_stored_before_the_model_is_applied(tmp_path, monkeypatch):
+    """A params.json written before -static and -override were flags lists only
+    post_processing_tdc; run_topp() would pass them as "-static true"."""
+    wf, _ = _workflow(
+        tmp_path, monkeypatch, percolator_fails=[1], file_charges={"Blank_prose.idXML": (2, 3)}
+    )
+    wf.execution()
+    stored = wf.executor.parameter_manager.stored["_flag_params"]["PercolatorAdapter"]
+    assert {"post_processing_tdc", "static", "override"} <= set(stored)
+    _, _, applied, again = _percolator_calls(wf)
+    assert set(applied[4]) == {"static", "override"}  # passed as bare switches
+    assert set(again[4]) == {"static", "override"}
 
 
 def test_no_model_when_the_training_fails(tmp_path, monkeypatch):
@@ -268,3 +317,36 @@ def test_no_result_left_behind_when_the_training_fails(tmp_path, monkeypatch):
     wf, _ = _workflow(tmp_path, monkeypatch, percolator_fails=[1], training_fails=True)
     wf.execution()
     assert _published(tmp_path) == ["A_1_per.idXML", "B_1_per.idXML"]
+
+
+def _progress(tmp_path):
+    from src.workflow.progress import RunProgress, failures, read_progress
+
+    progress = RunProgress(tmp_path)
+    progress._update(lambda state: state.setdefault("steps", []))
+    return progress, lambda: read_progress(tmp_path), failures
+
+
+def test_a_rescued_file_is_not_reported_as_left_out(tmp_path, monkeypatch):
+    progress, state, failures = _progress(tmp_path)
+    wf, _ = _workflow(tmp_path, monkeypatch, percolator_fails=[1], progress=progress)
+    wf.execution()
+    assert failures(state(), left_out=True) == []
+    per_file = next(s for s in state()["steps"] if s["tool"] == "PercolatorAdapter")
+    blank = per_file["files"][1]
+    assert blank["status"] == "done"
+    assert blank["recovered"] == "rescored with the model of the other files"
+    # The processing report traces the result to the call that wrote it
+    alias = state()["aliases"][str(tmp_path / "results" / "percolator_results" / "Blank_per.idXML")]
+    assert alias["source"].endswith("staged/Blank_per.idXML")
+
+
+def test_a_file_that_fails_every_attempt_is_listed_once(tmp_path, monkeypatch):
+    progress, state, failures = _progress(tmp_path)
+    wf, _ = _workflow(
+        tmp_path, monkeypatch, percolator_fails=[1],
+        file_charges={"Blank_prose.idXML": (2, 3)}, again_fails=["Blank_prose.idXML"], progress=progress,
+    )
+    wf.execution()
+    left = failures(state(), left_out=True)
+    assert [f["file"] for f in left] == ["Blank_prose.idXML"]
