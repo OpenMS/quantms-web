@@ -25,7 +25,6 @@ from src.common.qpx_export import app_version, export_run
 from src.workflow.ExperimentalDesign import design_path, load_design, save_design, to_openms_design
 from src.common import instrument
 from src import percolator_weights
-from src.workflow.progress import DONE, FAILED
 
 # Accession prefixes that mark decoy entries in a FASTA database.
 DECOY_PREFIXES = ("DECOY_", "decoy_", "rev_", "REV_", "XXX_", "reversed_")
@@ -1367,17 +1366,19 @@ class WorkflowTest(WorkflowManager):
     def _settle_progress(self, first, failed: list, still: set) -> None:
         """Record in the run progress which files the rescue brought back.
 
-        The per-file Percolator call lists every file it failed on as left out.
-        A file rescored with the model of the other files is in the run after
-        all, so its entry is marked done (with a note); a file that failed
-        every attempt stays listed once, by that call, not again by the
-        rescue's calls.
+        The per-file Percolator call keeps its failure for every file it
+        failed on, so the processing report still shows that command as
+        failed. A file rescored with the model of the other files is marked
+        recovered there (``RunProgress.recover``), which keeps it off the
+        list of files left out. The rescue's own calls are attempts, not
+        exclusions: they are not counted as leaving files out, so a file that
+        failed every attempt is listed once, by the per-file call.
         """
         progress = getattr(self.executor, "progress", None)
         if progress is None or first is None or not failed:
             return
 
-        def change(state):
+        def names(state):
             steps = state.get("steps", [])
             for step in steps[first:]:
                 if step.get("tool") == "PercolatorAdapter":
@@ -1391,14 +1392,12 @@ class WorkflowTest(WorkflowManager):
                 None,
             )
             if per_file is None:
-                return
+                return []
             files = steps[per_file]["files"]
-            for i in failed:
-                if i not in still and i < len(files) and files[i].get("status") == FAILED:
-                    files[i]["status"] = DONE
-                    files[i]["recovered"] = RESCUE_NOTE
+            return [files[i].get("name") for i in failed if i not in still and i < len(files)]
 
-        progress._update(change)
+        for name in progress._update(names) or []:
+            progress.recover("PercolatorAdapter", name, RESCUE_NOTE)
 
     def _publish_rescored(self, percolator_out: list, staged: dict, rejected: set) -> set:
         """Move the staged results of accepted files into place, drop the others.

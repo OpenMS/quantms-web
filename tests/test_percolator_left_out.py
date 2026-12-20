@@ -73,7 +73,11 @@ class FakeExecutor:
         if self.progress is not None:
             inputs = io.get("in") or [""]
             labels = [Path(f).name if isinstance(f, str) else f"{len(f)} files" for f in inputs]
-            step = self.progress.start_step(tool, labels, allow_failed=allow_failed)
+            from src.workflow.processing_report import command_io
+
+            provenance = {"kind": "topp", "program": tool, "version": "3.6.0",
+                          "params": dict(params), "io": command_io(io, len(labels))}
+            step = self.progress.start_step(tool, labels, allow_failed=allow_failed, provenance=provenance)
             failed = set(self.failed) if ok or allow_failed else set(range(len(labels)))
             for i in range(len(labels)):
                 self.progress.file_finished(step, i, ok=i not in failed, returncode=1 if i in failed else 0)
@@ -334,7 +338,7 @@ def test_a_rescued_file_is_not_reported_as_left_out(tmp_path, monkeypatch):
     assert failures(state(), left_out=True) == []
     per_file = next(s for s in state()["steps"] if s["tool"] == "PercolatorAdapter")
     blank = per_file["files"][1]
-    assert blank["status"] == "done"
+    assert blank["status"] == "failed"  # the per-file call did fail on it
     assert blank["recovered"] == "rescored with the model of the other files"
     # The processing report traces the result to the call that wrote it
     alias = state()["aliases"][str(tmp_path / "results" / "percolator_results" / "Blank_per.idXML")]
@@ -350,3 +354,18 @@ def test_a_file_that_fails_every_attempt_is_listed_once(tmp_path, monkeypatch):
     wf.execution()
     left = failures(state(), left_out=True)
     assert [f["file"] for f in left] == ["Blank_prose.idXML"]
+
+
+def test_the_report_keeps_the_failed_call_and_the_rescue(tmp_path, monkeypatch):
+    """The processing report says the per-file call failed and the rescue gave the result."""
+    from src.workflow.processing_report import build_report
+
+    progress, state, failures = _progress(tmp_path)
+    wf, _ = _workflow(tmp_path, monkeypatch, percolator_fails=[1], progress=progress)
+    wf.execution()
+    report = build_report(state())
+    blank = next(i for i in report["inputs"] if i["name"] == "Blank_prose.idXML")
+    percolator = [(c["tool"], c["status"]) for c in blank["calls"] if c["tool"] == "PercolatorAdapter"]
+    assert percolator[0] == ("PercolatorAdapter", "failed")
+    assert percolator[-1] == ("PercolatorAdapter", "done")  # the model of the other files, applied
+    assert failures(state(), left_out=True) == []
