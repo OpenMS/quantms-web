@@ -61,6 +61,14 @@ COMPONENTS = {
         "precursor tolerance that cuts off true matches, spectra recorded in profile mode, few MS2 "
         "spectra)."
     ),
+    "search_checks": (
+        "What can go wrong in a search without an error message, one row per finding: a file "
+        "without results, a database without decoys or with far more or fewer decoys than targets, "
+        "a file whose PSMs hold no decoy or all have q-value 0 (the decoys were not recognised, so "
+        "the FDR is not what it says), many passing PSMs matched to a 13C isotope peak instead of "
+        "the monoisotopic one (precursor picking), and retention times no LC run has (the wrong "
+        "unit). Nothing off: the run can be trusted on these counts."
+    ),
     "qc_scores": (
         "How many target and decoy PSMs reach each score, before the FDR filter. Decoys are matches to "
         "reversed or shuffled proteins and show what wrong matches score. A good search shows a second "
