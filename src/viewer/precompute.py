@@ -27,7 +27,9 @@ def run(workspace: Path, run_id: str, log=print) -> None:
 
     from src.common import overview, qc_plots, samples
     from src.common.guide import ensure_group_comparison
-    from src.common.results_helpers import get_run_dir, get_run_params, search_results_dir
+    from src.common.results_helpers import (
+        get_run_dir, get_run_params, get_workflow_dir, search_results_dir, search_tolerances,
+    )
     from src.viewer.scope import experiment
 
     workspace = Path(workspace)
@@ -36,12 +38,20 @@ def run(workspace: Path, run_id: str, log=print) -> None:
     params = get_run_params(workspace, run_id)
     mzml_files = [str(f) for f in params.get("mzML-files", []) or []]
     names = [Path(f).name for f in mzml_files]
+    # Thermo .raw and Bruker .d inputs are counted from their converted mzML,
+    # as the Viewer does; counting the vendor file kept an empty result
+    converted_dir = get_workflow_dir(workspace) / "converted-mzML"
+    tolerances = search_tolerances(params)
+    precursor_ppm = tolerances["precursor"] if tolerances["precursor_unit"] == "ppm" else None
 
     steps = [
-        ("spectra", lambda: [overview.ms2_summary(f) for f in mzml_files]),
+        ("spectra", lambda: [overview.ms2_summary(overview.spectra_file(f, converted_dir)) for f in mzml_files]),
         ("identifications", lambda: [
             (overview.read_psms(p), samples.identification_sets(p)) for p in _idxmls(results / "psm_filter")
         ]),
+        ("run summary", lambda: overview.cached_run_overview(
+            run_dir, mzml_files, precursor_ppm=precursor_ppm, converted_dir=str(converted_dir)
+        )),
         ("quality control", lambda: [
             qc_plots.psm_qc_table(p, names)
             for folder in (results / "percolator_results", search_results_dir(results), results / "psm_filter")

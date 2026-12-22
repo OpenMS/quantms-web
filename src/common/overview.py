@@ -13,7 +13,7 @@ from pyopenms import AASequence, MSExperiment, MzMLFile, PeakFileOptions, Spectr
 
 from src.common.contaminants import CONTAMINANT_PREFIX
 from src.common.results_helpers import extract_filename_from_idxml, load_idxml
-from src.common.disk_cache import per_file
+from src.common.disk_cache import per_file, remember
 
 # Mass difference between the 13C and 12C isotopes; precursor picks up to
 # three isotope peaks off the monoisotope are corrected before the error is taken
@@ -228,3 +228,45 @@ def run_overview(
         "Files": len(mzml_files),
     }
     return per_file, key_figures
+
+
+def _stat_id(path) -> tuple:
+    """A file as part of a key, from one stat call: its name and size (0 when missing)."""
+    path = Path(path)
+    try:
+        return path.name, path.stat().st_size
+    except OSError:
+        return path.name, 0
+
+
+def cached_run_overview(
+    workflow_dir, mzml_files, precursor_ppm: float | None = None, converted_dir=None
+) -> tuple[pd.DataFrame, dict]:
+    """``run_overview``, kept whole in the run's ``viewer-cache/``.
+
+    The per-file parts are kept already, but a server process that has not
+    built the table yet still fingerprinted and unpickled two files per input
+    (192 reads for a run of 96 files on network storage) and joined millions
+    of PSMs. This keeps the finished table and figures as one file, keyed on
+    the names and sizes of what it reads (one stat each), so the Viewer opens
+    the run summary with a single read. The workflow fills it at the end of a
+    run (``src/viewer/precompute.py``).
+    """
+    workflow_dir = Path(workflow_dir)
+    results = workflow_dir / "results"
+    spectra = [spectra_file(f, converted_dir) for f in mzml_files]
+    sources = []
+    for folder in ("psm_filter", "percolator_results"):
+        if (results / folder).is_dir():
+            sources += sorted((results / folder).glob("*.idXML"))
+    key = (
+        "run_overview",
+        tuple(_stat_id(f) for f in spectra),
+        tuple((p.parent.name,) + _stat_id(p) for p in sources),
+        _stat_id(workflow_dir / "logs" / "commands-and-run-times.log"),
+        precursor_ppm,
+    )
+    return remember(
+        workflow_dir, "run_overview", key,
+        lambda: run_overview(workflow_dir, mzml_files, precursor_ppm=precursor_ppm, converted_dir=converted_dir),
+    )
