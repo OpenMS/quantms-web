@@ -38,11 +38,14 @@ def render(ctx) -> None:
             "their residue, by name or mass, such as M(Oxidation), C(Carbamidomethyl), S(Phospho) or K(+42.011)."
         ),
     )
+    start, highest, charge_note = annotate.default_charge(tables["scans"], scan)
     charge = right.number_input(
-        "Charge", min_value=1, max_value=8, step=1, key=scoped(f"file_annotate_charge_{run.stem}_{scan}"),
-        value=annotate.default_charge(tables["scans"], scan),
+        "Charge", min_value=1, max_value=highest, step=1, key=scoped(f"file_annotate_charge_{run.stem}_{scan}"),
+        value=start,
         help="The precursor charge; fragments up to this charge minus one are matched.",
     )
+    if charge_note:
+        st.caption(charge_note)
     if not text.strip():
         st.caption(f"Scan {row['Scan'][0]} at {row['RT'][0] / 60:.2f} min: type a peptide to annotate it.")
         return
@@ -52,10 +55,11 @@ def render(ctx) -> None:
         st.warning(str(error))
         return
 
-    error = annotate.precursor_error(mass, row["PrecursorMass"][0])
+    precursor_mz = row["PrecursorMZ"][0] if "PrecursorMZ" in row.columns else None
+    error = annotate.precursor_error(mass, precursor_mz, int(charge))
     note = f"Scan {row['Scan'][0]} at {row['RT'][0] / 60:.2f} min. Peptide mass {mass:.4f} Da"
     if error is not None:
-        note += f", {error:+.1f} ppm from the recorded precursor"
+        note += f", {error:+.1f} ppm from the recorded precursor m/z at charge {int(charge)}+"
         if abs(error) > 50:
             note += " (another isotope or charge, or a different peptide)"
     st.caption(note + ".")

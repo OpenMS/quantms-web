@@ -32,13 +32,44 @@ def test_peaks_and_sequence_take_the_view_columns():
     }
 
 
-def test_precursor_error_and_default_charge():
-    assert annotate.precursor_error(1000.0, 1000.01) == pytest.approx(10.0)
-    assert annotate.precursor_error(1000.0, float("nan")) is None
+def test_precursor_error_compares_mz_at_the_picked_charge():
+    # A 1000 Da peptide at m/z 501.007276 is a match at 2+ and far off at 3+.
+    mz = (1000.0 + 2 * annotate.PROTON) / 2
+    assert annotate.precursor_error(1000.0, mz, 2) == pytest.approx(0.0, abs=1e-6)
+    assert abs(annotate.precursor_error(1000.0, mz, 3)) > 1e5
+    expected = (1000.0 + 2 * annotate.PROTON) / 2
+    assert annotate.precursor_error(1000.0, expected * (1 + 1e-5), 2) == pytest.approx(10.0)
+    assert annotate.precursor_error(1000.0, float("nan"), 2) is None
+    assert annotate.precursor_error(1000.0, None, 2) is None
+
+
+def test_a_spectrum_without_a_recorded_charge_matches_at_the_picked_charge():
+    """Regression: a precursor recorded with charge 0 was compared as if its
+    m/z were a neutral mass (about -499,000 ppm for a correct peptide)."""
+    scans = pl.DataFrame({"index": [5], "PrecursorMZ": [501.007276], "PrecursorCharge": [0]})
+    charge, highest, note = annotate.default_charge(scans, 5)
+    assert (charge, highest, note) == (2, annotate.MAX_CHARGE, None)
+    error = annotate.precursor_error(1000.0, scans["PrecursorMZ"][0], charge)
+    assert abs(error) < 1
+
+
+def test_default_charge_takes_the_recorded_charge():
     scans = pl.DataFrame({"index": [0, 1], "PrecursorCharge": [0, 3]})
-    assert annotate.default_charge(scans, 1) == 3
-    assert annotate.default_charge(scans, 0) == 2
-    assert annotate.default_charge(pl.DataFrame({"index": [0]}), 0) == 2
+    assert annotate.default_charge(scans, 1) == (3, annotate.MAX_CHARGE, None)
+    assert annotate.default_charge(scans, 0) == (2, annotate.MAX_CHARGE, None)
+    assert annotate.default_charge(pl.DataFrame({"index": [0]}), 0) == (2, annotate.MAX_CHARGE, None)
+
+
+def test_default_charge_above_the_usual_range_raises_the_upper_bound():
+    """Regression: a recorded +9 was passed to a widget limited to 1..8, which Streamlit refuses."""
+    charge, highest, note = annotate.default_charge(pl.DataFrame({"index": [0], "PrecursorCharge": [9]}), 0)
+    assert charge == 9 and highest >= 9 and note is None
+
+
+def test_default_charge_of_a_negative_mode_spectrum_falls_back_with_a_note():
+    charge, highest, note = annotate.default_charge(pl.DataFrame({"index": [0], "PrecursorCharge": [-2]}), 0)
+    assert 1 <= charge <= highest and charge == 2
+    assert note and "-2" in note
 
 
 def test_the_sequence_view_matches_the_typed_peptide(tmp_path):

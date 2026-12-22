@@ -45,18 +45,40 @@ def peak_frame(peaks: pl.DataFrame, scan: int) -> pl.LazyFrame:
                     pl.col("mz").alias("mass"), "intensity"))
 
 
-def precursor_error(peptide_mass: float, measured_mass: float) -> float | None:
-    """ppm between the spectrum's precursor mass and the peptide's mass, None
-    when the spectrum has no precursor."""
-    if measured_mass is None or measured_mass != measured_mass or not peptide_mass:
+def precursor_error(peptide_mass: float, precursor_mz: float, charge: int) -> float | None:
+    """ppm between the spectrum's recorded precursor m/z and the peptide's m/z
+    at ``charge`` (the charge picked in the panel, so a spectrum that records
+    no charge is compared at the charge the user chose). None when the
+    spectrum has no precursor or the charge is not positive."""
+    if precursor_mz is None or precursor_mz != precursor_mz or not peptide_mass:
         return None
-    return (measured_mass - peptide_mass) / peptide_mass * 1e6
+    if not charge or int(charge) < 1:
+        return None
+    expected = (peptide_mass + int(charge) * PROTON) / int(charge)
+    return (precursor_mz - expected) / expected * 1e6
 
 
-def default_charge(scans: pl.DataFrame, scan: int) -> int:
-    """The precursor charge recorded with spectrum ``scan``, else 2."""
+MAX_CHARGE = 8
+
+
+def default_charge(scans: pl.DataFrame, scan: int) -> tuple[int, int, str | None]:
+    """The charge the panel starts with for spectrum ``scan``, the highest
+    charge it offers, and a note when the recorded charge cannot be used.
+
+    A recorded positive charge is taken as it is, also above ``MAX_CHARGE``
+    (the panel then offers up to it). Without a recorded charge, or with a
+    negative one (negative mode, which the annotation does not support), the
+    panel starts at 2."""
+    recorded = 0
     if "PrecursorCharge" in scans.columns:
         row = scans.filter(pl.col("index") == int(scan))
-        if row.height and row["PrecursorCharge"][0]:
-            return int(row["PrecursorCharge"][0])
-    return 2
+        if row.height and row["PrecursorCharge"][0] is not None:
+            recorded = int(row["PrecursorCharge"][0])
+    if recorded > 0:
+        return recorded, max(MAX_CHARGE, recorded), None
+    if recorded < 0:
+        return 2, MAX_CHARGE, (
+            f"The spectrum records the precursor charge {recorded} (negative mode). "
+            "Only positive charges can be annotated, so charge 2 is set."
+        )
+    return 2, MAX_CHARGE, None
