@@ -12,6 +12,7 @@ import pyopenms as poms
 import streamlit as st
 from openms_insight import LinePlot, MirrorPlot
 
+from src.common.disk_cache import per_file
 from src.common.ms2_prediction import (
     cosine_similarity, instrument_of, load_model, match_peaks, mirror_frame, peptdeep_available, predict_fragments,
     spectral_angle,
@@ -39,15 +40,27 @@ def _model():
     return load_model()
 
 
+@per_file
+def kept_instrument(mzml_path: str) -> str:
+    """``instrument_of``, kept with the run: reading the mzML header took seconds on a first spectrum."""
+    return instrument_of(mzml_path)
+
+
+@per_file
+def kept_isolation_windows(mzml_path: str) -> dict[int, tuple[float, float, float]]:
+    """``isolation_windows``, kept with the run: it reads every MS2 header of the file."""
+    return isolation_windows(mzml_path)
+
+
 @st.cache_data(show_spinner=False)
 def _instrument(mzml_path: str) -> str:
-    return instrument_of(mzml_path)
+    return kept_instrument(mzml_path)
 
 
 @st.cache_data(show_spinner=False)
 def _isolation_windows(mzml_path: str, mtime: float) -> dict[int, tuple[float, float, float]]:
     # mtime only keys the cache
-    return isolation_windows(mzml_path)
+    return kept_isolation_windows(mzml_path)
 
 
 def isolation_window(mzml_path: Path | None, scan: int) -> tuple[float, float, float] | None:

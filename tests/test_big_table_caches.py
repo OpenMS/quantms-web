@@ -43,6 +43,35 @@ def test_mass_shift_summary_is_shared(monkeypatch, tmp_path):
     assert mass_shifts.summary((path,), (), (1.0,)) is mass_shifts.summary((path,), (), (1.0,))
 
 
+def test_mass_shift_counts_do_not_read_the_psm_table(monkeypatch, tmp_path):
+    """Once the run holds its counts and caches, the Viewer opens without the PSM table."""
+    reads = []
+
+    def full(paths, names):
+        reads.append(paths)
+        return pd.DataFrame({"shift": [0.0]}), pd.DataFrame({"x": [0.0]}), pd.DataFrame({"psm": [1, 2, 3]})
+
+    monkeypatch.setattr(mass_shifts, "_remembered", full)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "run.json").write_text("{}")
+    idxml = run / "a.idXML"
+    idxml.write_text("x")
+    args = ((str(idxml),), ("a.mzML",), (1.0,))
+    mass_shifts.summary.clear()
+    shifts, _histogram, n_psms = mass_shifts.summary(*args)
+    assert n_psms == 3 and len(reads) == 1
+    mass_shifts.summary.clear()
+    assert mass_shifts.summary(*args)[2] == 3 and len(reads) == 1
+
+    cache_dir = tmp_path / "insight"
+    loaded = []
+    for cache_id in mass_shifts.cache_ids([idxml], (1.0,), shifts).values():
+        (cache_dir / cache_id).mkdir(parents=True, exist_ok=True)
+    mass_shifts.build_caches(cache_dir, [idxml], (1.0,), shifts, None, lambda: loaded.append(1))
+    assert not loaded
+
+
 def test_qc_table_is_shared(monkeypatch, tmp_path):
     monkeypatch.setattr(qc, "psm_qc_table", lambda path, names: pd.DataFrame({"x": [1]}))
     qc._load_qc_table.clear()
@@ -122,3 +151,21 @@ def test_workflow_builds_the_caches_the_viewer_reads(monkeypatch, tmp_path):
         insight_tables.insight_table(data, **table_args)
     caches = sorted(p.name.split("-")[0] for p in src.cache_dir.iterdir())
     assert caches == ["protein_peptides", "protein_psms", "proteins"]
+
+
+def test_spectrum_headers_are_kept_with_the_run(monkeypatch, tmp_path):
+    """The mzML header reads of a first PSM spectrum come from the run's cache the second time."""
+    from src.common import spectrum_view
+
+    reads = []
+    monkeypatch.setattr(spectrum_view, "instrument_of", lambda p: reads.append(("instrument", p)) or "Lumos")
+    monkeypatch.setattr(spectrum_view, "isolation_windows", lambda p: reads.append(("windows", p)) or {7: (500.0, 1.0, 1.0)})
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "run.json").write_text("{}")
+    mzml = run / "a.mzML"
+    mzml.write_text("x")
+    for _ in range(2):
+        assert spectrum_view.kept_instrument(str(mzml)) == "Lumos"
+        assert spectrum_view.kept_isolation_windows(str(mzml)) == {7: (500.0, 1.0, 1.0)}
+    assert len(reads) == 2
