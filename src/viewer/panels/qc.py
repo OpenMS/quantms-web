@@ -1,4 +1,4 @@
-"""Identification quality: score distribution, precursor mass error and PSMs per file."""
+"""Identification quality: score distribution, identifications by q-value cutoff, precursor mass error and PSMs per file."""
 
 from pathlib import Path
 import pandas as pd
@@ -6,10 +6,10 @@ import polars as pl
 import streamlit as st
 from openms_insight import SeriesPlot
 
-from src.viz.identification import precursor_mass_error, score_distribution
+from src.viz.identification import identifications_by_qvalue, precursor_mass_error, score_distribution
 from src.common.insight_tables import plot_cache
 from src.common.qc_plots import (
-    fdr_cutoff, mass_error_histogram, psm_qc_table, psms_per_file, score_histogram,
+    fdr_cutoff, mass_error_histogram, psm_qc_table, psm_qvalue_table, psms_per_file, score_histogram,
 )
 from src.common.results_helpers import get_run_dir, get_run_params, search_results_dir
 from src.viewer.scope import heading, needs_results, scoped, shared_state, zoom
@@ -47,6 +47,31 @@ def load_qc(ctx):
     return all_psms, filtered, fdr
 
 
+@st.cache_resource(show_spinner="Reading q-values...", max_entries=4)
+def _load_qvalues(paths: tuple[str, ...], mtimes: tuple[float, ...], mzml_names: tuple[str, ...]) -> pd.DataFrame:
+    return pd.concat([psm_qvalue_table(Path(p), list(mzml_names)) for p in paths], ignore_index=True)
+
+
+def load_qvalues(ctx):
+    """(PSMs with q-value and peptide, whether they are all PSMs before the FDR filter, PSM FDR); None without results."""
+    results_dir = get_run_dir(ctx.workspace) / "results"
+    workflow_params = get_run_params(ctx.workspace)
+    fdr = min(float(workflow_params.get("psm-fdr-percent", 1.0)), 100.0) / 100.0
+    mzml_names = tuple(Path(f).name for f in workflow_params.get("mzML-files", []) or [])
+    # Before the FDR filter where the run kept them, so a looser cutoff shows what it would gain
+    for directory, unfiltered in (
+        (results_dir / "percolator_results", True),
+        (search_results_dir(results_dir), True),
+        (results_dir / "psm_filter", False),
+    ):
+        files = sorted(directory.glob("*.idXML"))
+        if files:
+            table = _load_qvalues(tuple(str(f) for f in files), tuple(f.stat().st_mtime for f in files), mzml_names)
+            if table["q_value"].notna().any():
+                return table, unfiltered, fdr
+    return None
+
+
 def _series(name: str, data: pd.DataFrame, settings: dict, detail=None, note=None) -> None:
     """Draw a library series component; the Viewer's heading replaces its title."""
     SeriesPlot(
@@ -73,6 +98,24 @@ def scores(ctx) -> None:
         score_distribution.settings(2 if decoys else 1, x_label=label, y_label="PSMs", fixed_y_range=False),
         detail=detail, note=note,
     )
+
+
+def qvalue_curve(ctx) -> None:
+    """Target PSMs and peptides passing each q-value cutoff, the run's PSM FDR marked."""
+    loaded = load_qvalues(ctx)
+    if loaded is None:
+        return needs_results("No q-values in this run.")
+    table, unfiltered, fdr = loaded
+    data = identifications_by_qvalue.curve(table, fdr, limit=None if unfiltered else fdr)
+    if data.empty:
+        return needs_results("No q-values in this run.")
+    psms = identifications_by_qvalue.at(data, "psms", fdr * 100)
+    peptides = identifications_by_qvalue.at(data, "peptides", fdr * 100)
+    detail = f"{psms:,} PSMs" + (f", {peptides:,} peptides" if peptides is not None else "") + f" at {fdr * 100:.3g} %"
+    note = "Target PSMs; a peptide counts at the q-value of its best PSM, which is not a peptide-level FDR."
+    if not unfiltered:
+        note += " Only PSMs that passed the FDR filter were kept, so the curves end at the run's FDR."
+    _series("qc_qvalue_curve", data, identifications_by_qvalue.settings(), detail=detail, note=note)
 
 
 def mass_error(ctx) -> None:

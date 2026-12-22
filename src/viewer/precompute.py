@@ -47,6 +47,11 @@ def run(workspace: Path, run_id: str, log=print) -> None:
             for folder in (results / "percolator_results", search_results_dir(results), results / "psm_filter")
             for p in _idxmls(folder)
         ]),
+        ("q-values", lambda: [
+            qc_plots.psm_qvalue_table(p, names)
+            for folder in (results / "percolator_results", search_results_dir(results))
+            for p in _idxmls(folder)
+        ]),
     ]
 
     def comparison():
