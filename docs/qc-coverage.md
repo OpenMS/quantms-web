@@ -13,14 +13,14 @@ Status: **shown**, **partly** (shown, but not per file or not in every mode), **
 | PSMs per file | shown | Files, Identification summary |
 | ID rate per file (PSMs per MS2 spectrum) and files that fall short | shown | Files, Files with few identifications |
 | PSMs, peptides and proteins per sample | shown | Counts per sample |
-| Precursor mass error | partly | Precursor mass error (all files), Files (median per file); not over retention time |
+| Precursor mass error | shown | Precursor mass error (all files), Files (median per file), Identifications over retention time (median per file over the gradient) |
 | Precursor mass shifts and the modifications they match | shown | Mass shifts |
 | Precursor charge states per file | shown | Charge states and missed cleavages |
 | Missed cleavages per file | shown | Charge states and missed cleavages |
 | Contaminants: share of PSMs per file | partly | Files with few identifications (a cause); no share of intensity per file |
 | Fragment mass error | missing | |
 | Peptide length distribution | missing | |
-| Identifications over retention time (per file) | missing | |
+| Identifications over retention time (per file) | shown | Identifications over retention time |
 | MS2 spectra identified more than once (oversampling) | missing | |
 | Modified peptides per file (oxidation, others searched) | missing | |
 
@@ -51,7 +51,6 @@ Status: **shown**, **partly** (shown, but not per file or not in every mode), **
 
 ## Next candidates
 
-1. Identifications and precursor mass error over retention time, per file (calibration drift, gradient problems).
-2. Total ion current and MS2 spectra over retention time, per file.
-3. Contaminant share of the intensity per sample.
-4. Reporter ion intensity and missing reporter ions per channel for TMT/iTRAQ runs.
+1. Total ion current and MS2 spectra over retention time, per file.
+2. Contaminant share of the intensity per sample.
+3. Reporter ion intensity and missing reporter ions per channel for TMT/iTRAQ runs.
