@@ -7,11 +7,13 @@ import streamlit as st
 from openms_insight import SeriesPlot
 
 from src.viz.identification import precursor_mass_error, score_distribution
+from src.viz.identification.precursor_mass_error import window_findings
 from src.common.insight_tables import plot_cache
 from src.common.qc_plots import (
     fdr_cutoff, mass_error_histogram, psm_qc_table, psms_per_file, score_histogram,
 )
-from src.common.results_helpers import get_run_dir, get_run_params, search_results_dir
+from src.common.results_helpers import get_run_dir, get_run_params, get_run_id, get_runs, search_results_dir
+from src.viewer import precursor_window_source as window_source
 from src.viewer.scope import heading, needs_results, scoped, shared_state, zoom
 
 
@@ -88,3 +90,30 @@ def mass_error(ctx) -> None:
         "qc_mass_error", data, precursor_mass_error.settings(), detail=f"median {median:+.2f} ppm",
         note=f"Target PSMs at {fdr * 100:.3g} % PSM FDR, isotope errors removed.",
     )
+    window_check(ctx, filtered)
+
+
+def window_check(ctx, filtered: pd.DataFrame) -> None:
+    """Whether the precursor window searched fits the errors, with a start to search again."""
+    workflow_params = get_run_params(ctx.workspace)
+    window = window_source.precursor_window(workflow_params)
+    if window is None:
+        return
+    errors = filtered.loc[~filtered["decoy"], "precursor_error_ppm"].dropna().tolist()
+    findings = window_findings(errors, window["lower"], window["upper"],
+                               calibrated=window_source.calibrated(workflow_params))
+    for i, finding in enumerate(findings):
+        with st.container(border=True):
+            st.markdown(f":material/warning: **{finding['check']}.** {finding['finding']}")
+            if finding["window"] and st.button(
+                finding["label"], icon=":material/replay:", key=scoped(f"qc_window_again_{i}"),
+                help="Open Describe experiment with this run's files and settings and this precursor "
+                     "window. The new run is kept next to this one.",
+            ):
+                from src.viewer.history_ui import start_again
+                run_id = get_run_id(ctx.workspace)
+                if run_id:
+                    lower, upper = finding["window"]
+                    start_again(get_runs(ctx.workspace), run_id,
+                                changes=window_source.window_changes(workflow_params, finding["window"]),
+                                note=f"with a precursor window of −{lower:g} / +{upper:g} ppm")

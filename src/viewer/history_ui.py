@@ -19,14 +19,15 @@ from src.workflow.RunManager import RunManager
 CONFIGURE_PAGE = Path("content", "workflow_configure.py")
 
 
-def start_again(runs: RunManager, run_id: str) -> None:
+def start_again(runs: RunManager, run_id: str, changes: dict | None = None,
+                note: str = "to start again") -> None:
     """Open Describe experiment with the settings ``run_id``'s experiment started
-    with and all of its files."""
+    with and all of its files, ``changes`` (params.json keys) on top."""
     from src.WorkflowTest import WorkflowTest  # the page set up the workspace already
     root = runs.experiment_root(run_id) or run_id
     files = runs.experiment_files(root, history.FILES_KEY)
-    WorkflowTest().follow_up(root, changes={history.FILES_KEY: files} if files else None,
-                             page=CONFIGURE_PAGE, note="to start again")
+    changes = {**({history.FILES_KEY: files} if files else {}), **(changes or {})}
+    WorkflowTest().follow_up(root, changes=changes or None, page=CONFIGURE_PAGE, note=note)
 
 
 def history_section(runs: RunManager, run_id: str, key: str) -> None:
