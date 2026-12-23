@@ -83,6 +83,7 @@ def _with_matomo(page, monkeypatch, tmp_path, online=True):
 
 # Quick Start cannot run on its own in AppTest (its page links need the
 # navigation of app.py), so Documentation stands for the pages without captcha.
+@needs_pages("content/documentation.py")
 @pytest.mark.parametrize("page", ["content/documentation.py"])
 def test_consent_is_asked_on_pages_without_captcha(page, monkeypatch, tmp_path):
     """The tracking consent does not wait for the captcha: the first page a
@@ -96,6 +97,7 @@ def test_consent_is_asked_on_pages_without_captcha(page, monkeypatch, tmp_path):
     assert "controllo" not in app.session_state  # no captcha on this page
 
 
+@needs_example("content/topp_workflow_parameter.py")
 def test_analysis_page_waits_for_consent(monkeypatch, tmp_path):
     """A page with the captcha shows nothing, not even the captcha, until the
     visitor answered the consent banner."""
@@ -107,6 +109,7 @@ def test_analysis_page_waits_for_consent(monkeypatch, tmp_path):
     assert "controllo" not in app.session_state
 
 
+@needs_pages("content/documentation.py")
 def test_consent_answered_opens_page_and_tracks(monkeypatch, tmp_path):
     app = _with_matomo("content/documentation.py", monkeypatch, tmp_path)
     app.session_state.tracking_consent = {"matomo": True}
@@ -116,6 +119,7 @@ def test_consent_answered_opens_page_and_tracks(monkeypatch, tmp_path):
     assert app.session_state["tracking_consent"] == {"matomo": True}
 
 
+@needs_pages("content/documentation.py")
 def test_local_app_never_asks_for_consent(monkeypatch, tmp_path):
     app = _with_matomo("content/documentation.py", monkeypatch, tmp_path, online=False)
     monkeypatch.setattr(
