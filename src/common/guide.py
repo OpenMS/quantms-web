@@ -7,6 +7,7 @@ the background a non-specialist needs to read it) and ends with ``next_steps``
 from pathlib import Path
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from src.common.differential import STEPS, describe_settings, resolve_settings, run_differential
 from src.common.results_helpers import get_abundance_data, get_id_column, get_sample_group_map
@@ -26,7 +27,7 @@ def page_link(key: str, label: str | None = None) -> None:
     path, default_label, icon = PAGES[key]
     try:
         st.page_link(path, label=label or default_label, icon=icon)
-    except KeyError:
+    except (KeyError, StreamlitAPIException):
         # A page loaded on its own (AppTest.from_file) has no navigation to link into
         st.markdown(f"{icon} {label or default_label}")
 
